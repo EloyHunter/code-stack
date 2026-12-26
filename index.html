@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Code Stack</title>
+</head>
+<body>
+<div class="app" id="workspace">
+ <div id="scrim" data-action="sidebar"></div>
+ <aside id="side" aria-label="Views"></aside>
+ <main>
+  <header><div class="wrap">
+   <div class="head">
+    <button class="square" id="hamburger" data-action="sidebar" aria-label="Show sidebar"></button>
+    <h1 id="heading"></h1>
+    <div class="searchbox"><span id="lens"></span><input type="text" id="query" maxlength="1024" placeholder="Search projects and threads" aria-label="Search projects and threads" autocomplete="off" spellcheck="false"><kbd id="cmd">⌘ K</kbd><button class="square" id="clearquery" data-action="clearquery" aria-label="Clear search" hidden></button></div>
+    <button type="button" id="agent-toggle" aria-label="Open agent chat" aria-expanded="false" aria-controls="agent-panel" disabled></button>
+   </div>
+   <div class="bar" id="tools"></div>
+   <div class="tokens" id="tokens" hidden></div>
+   <div id="list-caption" class="caption grid"><span id="colTitle" aria-live="polite"></span><span>App</span><span class="time">Updated</span><span></span></div>
+  </div></header>
+  <div id="feed" tabindex="-1"><div id="rows" class="wrap"></div></div>
+  <div id="watch-dock" hidden></div>
+ </main>
+ <div id="agent-shade" hidden></div>
+ <section id="agent-panel" aria-label="Agent chat" hidden></section>
+</div>
+<div id="menu" hidden aria-label="Options"></div>
+<dialog id="dialog" aria-labelledby="dialog-title"><form id="form"><h2 id="dialog-title"></h2><div id="fields"></div><div class="flex"><button type="button" class="ctl" data-action="cancel">Cancel</button><button type="submit" class="ctl solid" id="submit">Save</button></div></form></dialog>
+<div id="launcher" hidden role="dialog" aria-modal="true" aria-label="Quick Launch">
+<svg id="wall" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+<defs>
+<linearGradient id="sky" x2=".9" y2="1"><stop stop-color="#171836"/><stop offset=".3" stop-color="#47459a"/><stop offset=".62" stop-color="#b498eb"/><stop offset="1" stop-color="#ffd3b0"/></linearGradient>
+<linearGradient id="arc1" x1=".25" y1="0" x2=".63" y2=".91"><stop stop-color="#ffceb4"/><stop offset=".31" stop-color="#f794ac"/><stop offset=".58" stop-color="#9860bf"/><stop offset=".9" stop-color="#282058"/></linearGradient>
+<linearGradient id="arc2" x1=".23" y1=".89" x2=".91" y2=".44"><stop stop-color="#262057"/><stop offset=".34" stop-color="#4843a0"/><stop offset=".8" stop-color="#bd8fe1"/><stop offset="1" stop-color="#ffe7cb"/></linearGradient>
+<linearGradient id="arc3" x1=".64" y1=".96" x2=".42" y2=".18"><stop stop-color="#141832"/><stop offset=".57" stop-color="#4949a6"/><stop offset=".88" stop-color="#949bec"/><stop offset="1" stop-color="#e1c7f4"/></linearGradient>
+<linearGradient id="arc4" x1="0" y1=".68" x2=".9" y2=".38"><stop stop-color="#151435"/><stop offset=".59" stop-color="#413796"/><stop offset=".9" stop-color="#948bd8"/><stop offset="1" stop-color="#efa4ba"/></linearGradient>
+<filter id="soft"><feGaussianBlur stdDeviation="20"/></filter>
+<filter id="noise"><feTurbulence type="fractalNoise" baseFrequency=".65" numOctaves="3" stitchTiles="stitch"/></filter>
+</defs>
+<path fill="url(#sky)" d="M0 0h1600v1000H0z"/>
+<path fill="url(#arc1)" d="M1630 -150C1270 -120 1180 460 770 340S-90 450 -40 1150H1650Z"/>
+<path fill="url(#arc2)" d="M1630 -150C1510 510 1200 620 970 520S350 310 -48 910L-70 1120H1660Z"/>
+<path fill="url(#arc3)" d="M-90 40C490 240 170 900 1000 780S1350 260 1680 164V1120H-100Z"/>
+<path fill="#171644" opacity=".5" filter="url(#soft)" d="M-70 180C560 530 30 900 950 788S1540 220 1700 200V1120H-100Z"/>
+<path fill="url(#arc4)" d="M-100 292C540 480 380 1340 1350 578Q1530 411 1680 385V1210H-110Z"/>
+<path opacity=".12" filter="url(#noise)" d="M0 0h1600v1000H0z"/>
+</svg>
+<section class="palette">
+ <div class="top flex"><span id="qlens"></span><input role="combobox" aria-expanded="true" aria-autocomplete="list" aria-controls="qrows" aria-label="Jump to a thread" placeholder="Jump to a thread…" id="jump" maxlength="1024" spellcheck="false" autocomplete="off"><button data-action="close" aria-label="Close quick launch"><kbd>esc</kbd></button></div>
+ <div id="qtag" class="qtag" aria-live="polite"></div>
+ <div id="qrows" role="listbox" aria-label="Matching threads"></div>
+ <div id="qbottom" class="bottom"></div>
+</section>
+</div>
+<div id="toast" role="status" hidden></div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
