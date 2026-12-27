@@ -1,4 +1,6 @@
+export const flagPath = '<path d="M5 21V4c5-4 9 4 15 0v10c-6 4-10-4-15 0"/>';
 const paths: Record<string,string> = {
+ flag:flagPath,
  agent:'<path d="M20 12a7 7 0 0 1-7 7H9l-5 3v-6a7 7 0 0 1-1-4V9a6 6 0 0 1 6-6h5"/><path d="m18 2 1.3 3.7L23 7l-3.7 1.3L18 12l-1.3-3.7L13 7l3.7-1.3z"/>',
  closepanel:'<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16m-8-11 3 3-3 3"/>',
  insert:'<path d="M6 17 17 6M7 6h10v10"/>',

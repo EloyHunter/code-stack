@@ -1,6 +1,6 @@
 use super::local::{bundled_claude, classify, command, dispatch, extract, Provider};
 use super::process::{Output, STOPPED};
-use super::Run;
+use super::{Run, Target};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::ExitStatusExt;
@@ -222,7 +222,7 @@ esac"#,
         &alias,
         None,
         "fixture",
-        || Ok(()),
+        || Ok(Target::New),
     );
     assert_eq!(answer, Ok("ok".into()));
     let invocations = fs::read_to_string(home.path().join("invoked")).unwrap();
@@ -264,7 +264,6 @@ esac"#,
             &[
                 "--ephemeral",
                 "--ignore-user-config",
-                "--no-subagents",
                 "--disable\nmulti_agent_v2",
                 "approval_policy=\"never\"",
                 "shell_tool",
@@ -297,7 +296,7 @@ esac"#,
                 &path,
                 model,
                 prompt,
-                || Ok(())
+                || Ok(Target::New)
             ),
             Ok("ok".into())
         );
@@ -318,6 +317,7 @@ esac"#,
             assert_eq!(selected, ["opus"]);
         } else {
             assert_eq!(selected, model.into_iter().collect::<Vec<_>>());
+            assert!(args_list.contains(&"--no-subagents"));
             assert_eq!(args_list.last(), Some(&"-"));
         }
         assert!(!args.contains("synthetic"));
@@ -350,6 +350,113 @@ touch attempted"#,
 }
 
 #[test]
+fn side_questions_use_only_ephemeral_forks_and_require_a_distinct_reply_session() {
+    let home = tempfile::tempdir().unwrap();
+    let cwd = tempfile::tempdir().unwrap();
+    let path = home.path().join("fixture");
+    let parent = uuid::Uuid::from_u128(111);
+    let child = uuid::Uuid::from_u128(222);
+    let ask = |provider| {
+        dispatch(
+            &Run::default(),
+            provider,
+            home.path(),
+            cwd.path(),
+            &path,
+            None,
+            "side question",
+            || Ok(Target::Fork(parent)),
+        )
+    };
+    for returned in [child, parent, uuid::Uuid::nil()] {
+        script(
+            &path,
+            &format!(
+                r#"
+case "$*" in
+    "login status") echo 'Logged in using ChatGPT'; exit 0 ;;
+    *"auth status --json") echo '{{"loggedIn":true,"authMethod":"claude.ai"}}'; exit 0 ;;
+esac
+printf '%s\n' "$@" > args
+cat > input
+case "$1" in
+    exec)
+        echo '{{"type":"thread.started","thread_id":"{returned}"}}'
+        echo '{{"type":"item.completed","item":{{"type":"agent_message","text":"answer"}}}}'
+        echo '{{"type":"turn.completed"}}' ;;
+    -p)
+        echo '{{"type":"result","is_error":false,"subtype":"success","session_id":"{returned}","result":"answer"}}' ;;
+    *) exit 1 ;;
+esac"#
+            ),
+        );
+        for provider in [Provider::Codex, Provider::Opus] {
+            let answer = ask(provider);
+            if returned == child {
+                assert_eq!(answer.unwrap(), "answer");
+            } else {
+                assert!(answer.is_err());
+            }
+            let args = fs::read_to_string(cwd.path().join("args")).unwrap();
+            assert_eq!(
+                fs::read_to_string(cwd.path().join("input")).unwrap(),
+                "side question"
+            );
+            assert!(
+                !args.contains("side question")
+                    && !args.contains("--last")
+                    && !args.contains("--continue")
+            );
+            match provider {
+                Provider::Codex => {
+                    assert!(args.ends_with(&format!("fork\n{parent}\n-\n")));
+                    assert!(args.contains("--ephemeral") && args.contains("read-only"));
+                    let argv: Vec<_> = args.lines().collect();
+                    assert!(!argv.contains(&"--no-subagents") && !argv.contains(&"--subagents"));
+                    for feature in ["multi_agent", "multi_agent_v2", "goals", "memories"] {
+                        assert!(argv.windows(2).any(|pair| pair == ["--disable", feature]));
+                    }
+                    assert!(!args.contains("resume"));
+                }
+                Provider::Opus => {
+                    assert!(args.ends_with(&format!("--fork-session\n--resume\n{parent}\n")));
+                    assert!(
+                        args.contains("--no-session-persistence") && args.contains("--tools\n\n")
+                    );
+                    assert!(!args.contains("--allow-account-switch"));
+                }
+            }
+        }
+    }
+    script(
+        &path,
+        r#"
+case "$*" in "login status") echo 'Logged in using ChatGPT'; exit 0 ;; esac
+echo attempt >> attempts
+cat > /dev/null
+echo "private transcript detail" >&2
+exit 1"#,
+    );
+    let error = ask(Provider::Codex).unwrap_err();
+    assert!(!error.contains("private") && error.contains("separate session"));
+    assert_eq!(
+        fs::read_to_string(cwd.path().join("attempts")).unwrap(),
+        "attempt\n"
+    );
+}
+
+#[test]
+fn a_reply_without_confirmation_of_a_fork_is_rejected() {
+    use super::local::extract_target;
+    let target = Target::Fork(uuid::Uuid::from_u128(111));
+    let events = br#"{"type":"item.completed","item":{"type":"agent_message","text":"example"}}
+{"type":"turn.completed"}"#;
+    assert!(extract_target(Provider::Codex, events, target).is_err());
+    let result = br#"{"type":"result","subtype":"success","is_error":false,"result":"example"}"#;
+    assert!(extract_target(Provider::Opus, result, target).is_err());
+}
+
+#[test]
 fn dispatch_rechecks_the_current_inventory_and_rejects_foreign_models() {
     let home = tempfile::tempdir().unwrap();
     let cwd = tempfile::tempdir().unwrap();
@@ -379,7 +486,7 @@ touch attempted"#,
             &path,
             Some(id),
             "fixture",
-            || Ok(()),
+            || Ok(Target::New),
         )
         .unwrap_err();
         assert!(error.contains("model"));
@@ -420,7 +527,7 @@ fn stalled_or_excessive_output_and_cli_failures_return_sanitized_errors() {
         &path,
         None,
         "fixture",
-        || Ok(()),
+        || Ok(Target::New),
     )
     .unwrap_err();
     assert_eq!(error, "The local CLI could not complete the request.");
@@ -527,7 +634,7 @@ touch attempted
         "draft",
         || {
             run.cancel();
-            Ok(())
+            Ok(Target::New)
         },
     );
     assert_eq!(denied.unwrap_err(), STOPPED);

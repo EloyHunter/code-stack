@@ -42,6 +42,11 @@ body.folded #agent-panel { width:var(--agent-width) }
 .chat-title h3 { margin:0; font-size:13px; font-weight:590; letter-spacing:-.12px }
 .chat-title .square { width:25px; height:25px }
 .chat-title .ctl { height:26px; font-size:12px }
+.chat-title:has(.side-source) { flex:none; max-height:20dvh; overflow:auto; align-items:flex-start }
+.side-source { min-width:0; overflow-wrap:anywhere }
+.side-source small { display:flex; align-items:center; gap:5px; margin-bottom:4px; font-size:11.5px; color:var(--mid) }
+.side-source svg { width:14px; height:14px }
+.side-source + .ctl { flex:none; position:sticky; top:0 }
 .chat-scroll { overflow-anchor:none; flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; padding:16px 20px 12px }
 .chat-welcome { min-height:100%; display:flex; flex-direction:column; align-items:flex-start; justify-content:center; padding:8px 2px 22px }
 .chat-welcome-mark { display:grid; place-items:center; width:46px; height:46px; border:1px solid var(--tint); border-radius:14px; color:var(--primary); background:linear-gradient(140deg,var(--tint2),var(--tint)) }

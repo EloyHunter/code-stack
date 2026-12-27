@@ -6,12 +6,12 @@ import { listen } from '@tauri-apps/api/event';
 import { createWriter, escapeHtml as esc, moveFirst, toggle } from './helpers.mjs';
 import { ic, logo } from './icons';
 import { defaultRule, daysName, emptyPage, modeNames, providerName, readPrefs } from './model';
-import type { MapRange, Mode, Page, Project, Provider, Row, Rule } from './model';
+import type { MapRange, Mode, Page, Project, Provider, Row, Rule, ThreadFlags } from './model';
 import { mapView, markMap } from './map';
-import { activityKeys, finishWindow, mapTooltips, updateActivity, watchStrip } from './map-activity';
+import { activityKeys, finishWindow, mapTooltips, updateActivity, updateThreadActivity, watchStrip } from './map-activity';
 import type { Activity, Watch } from './map-activity';
 import { action, chips, count, dashboardMode, empty, hasFilter, isFlat, isMap, layoutSwitch, mac, project, rangeNames, rangeSwitch, sidebar, sortName, sortOptions, thread, toolbar } from './render';
-import { closePanels, dismissMenu, element as el, filterPanel, inputField, linkPanel, menuKeys, openHelp, showForm, showMenu, sourcePanel, valueOf } from './panels';
+import { closePanels, dismissMenu, element as el, filterPanel, flagPanel, inputField, linkPanel, menuKeys, openHelp, showForm, showMenu, sourcePanel, valueOf } from './panels';
 
 const query=el<HTMLInputElement>('query'), jump=el<HTMLInputElement>('jump');
 const feed=el('feed'), launcher=el('launcher'), rows=el('rows');
@@ -27,35 +27,63 @@ let pendingMainIndex=-1, pendingQuickIndex=0;
 const chatPanel=createChatPanel(()=>prefs,()=>void persist(),()=>loadState(false));
 const isQuick=()=>!launcher.hidden;
 const showsMap=()=>isMap(rule,prefs.browseLayout);
+const showsThreads=()=>rule.mode==='browse' && prefs.browseLayout==='threads';
+const showsActivity=()=>showsMap() || showsThreads();
 const watchDock=el('watch-dock'), tooltips=mapTooltips(rows);
 let watches:Watch[]=[], activity:Record<string,Activity>={};
+let flags:ThreadFlags={};
 let activityBusy=false, activityAgain=false, activityGeneration=0, expiryTimer=0;
 let watchWrites=Promise.resolve(), watchBusy=false;
 const pendingFinishes=new Set<string>();
 const watchedSince=new Map<string,number>();
 let finishToastTimer=0;
 const foreground=()=>!document.hidden && document.hasFocus();
-const mapOptions=()=>({watches,activity});
+const mapOptions=()=>({watches,activity,flags});
+
+// A list can grow to 10,000 rows. Sample only the viewport and a few nearby
+// rows, including those reached by keyboard navigation or restored scroll.
+const nearbyThreads=new Set<HTMLButtonElement>();
+let viewportTimer=0;
+const threadObserver=new IntersectionObserver(entries=>{
+  const now=Date.now();
+  let added=false;
+  for(const entry of entries){
+    const row=entry.target as HTMLButtonElement;
+    if(!entry.isIntersecting || !row.isConnected){nearbyThreads.delete(row);continue;}
+    nearbyThreads.add(row);
+    updateThreadActivity(row,activity[row.dataset.key!],now);
+    added=true;
+  }
+  if(added){
+    window.clearTimeout(viewportTimer);
+    viewportTimer=window.setTimeout(refreshActivity,100);
+  }
+},{root:feed,rootMargin:'180px 0px'});
 
 function paintActivity() {
-  updateActivity(rows,mapOptions());
-  updateActivity(watchDock,mapOptions());
-  tooltips.sync();
   window.clearTimeout(expiryTimer);
   const now=Date.now();
+  if(showsThreads()){
+    for(const row of nearbyThreads)updateThreadActivity(row,activity[row.dataset.key!],now);
+  } else if(showsMap()){
+    updateActivity(rows,mapOptions());
+    updateActivity(watchDock,mapOptions());
+    tooltips.sync();
+  }
   const expirations=Object.values(activity).filter(item=>item.state==='finished' && !item.inferred && item.finishedAt!==null)
     .map(item=>item.finishedAt!+finishWindow-now).filter(ms=>ms>0 && ms<=finishWindow);
-  if(expirations.length && foreground() && showsMap())expiryTimer=window.setTimeout(paintActivity,Math.min(...expirations)+1);
+  if(expirations.length && foreground() && showsActivity())expiryTimer=window.setTimeout(paintActivity,Math.min(...expirations)+1);
 }
 async function refreshActivity() {
-  if(!initialized || !foreground() || !showsMap() || quickOnly || isQuick() || displayedRule!==rule || page.scope!==scope)return;
+  if(!initialized || !foreground() || !showsActivity() || quickOnly || isQuick() || displayedRule!==rule || page.scope!==scope)return;
   if(activityBusy){activityAgain=true;return;}
-  const keys=activityKeys(page,watches), generation=activityGeneration, source=page;
+  const keys=showsMap()?activityKeys(page,watches):Array.from(nearbyThreads,row=>row.dataset.key!);
+  const generation=activityGeneration, source=page;
   if(!keys.length)return;
   activityBusy=true;
   try {
     const values=await invoke<Record<string,Activity>>('map_activity',{scope,keys});
-    if(generation===activityGeneration && page===source && showsMap()){activity=values;paintActivity();}
+    if(generation===activityGeneration && page===source && displayedRule===rule && showsActivity()){activity=values;paintActivity();}
   } catch {
     if(generation===activityGeneration && page===source){
       activity={};paintActivity();await loadState(false);
@@ -226,15 +254,22 @@ function draw() {
   el('list-caption').classList.toggle('map-caption',map);
   if(showLayout)el('colTitle').innerHTML=layoutSwitch(prefs.browseLayout)+(map?rangeSwitch(prefs.mapRange):'');
   else el('colTitle').textContent=pending?'Searching…':flat?count(page.total,'thread'):'Project / thread';
-  const body=pending||map?'':flat?page.results.map(t=>thread(t,'flat',rule.text,active===t.key)).join(''):
-    page.projects.map(p=>project(p,projectKeys.has(p.key),active,histories.includes(p.key))).join('');
+  const listStyle=showsThreads()?'threads':'flat';
+  const body=pending||map?'':flat?page.results.map(t=>thread(t,listStyle,rule.text,active===t.key,0,flags)).join(''):
+    page.projects.map(p=>project(p,projectKeys.has(p.key),active,histories.includes(p.key),flags)).join('');
   const more=flat?page.results.length<page.total:page.projects.length>=limit;
   const listClass=flat?(rule.provider==='all'?'flat':'flat single-app'):'tree';
+  threadObserver.disconnect();
+  nearbyThreads.clear();
+  window.clearTimeout(viewportTimer);
   if(map && !pending && page.results.length){
-    rows.innerHTML=mapView(page,mapWidth(),{activity});
+    rows.innerHTML=mapView(page,mapWidth(),mapOptions());
     markMap(rows,page,active,mapOptions());
-  } else rows.innerHTML=body?'<div class="'+listClass+'">'+body+'</div>'+
+  } else rows.innerHTML=body?'<div class="'+listClass+'">'+body+'</div><div id="map-tip" role="tooltip" hidden></div>'+
     (more && limit<10000?'<button class="ctl more-page"'+action('next')+'>Show more '+(flat?'threads':'projects')+'</button>':''):emptyMain();
+  if(showsThreads()){
+    for(const row of rows.querySelectorAll('.thread.flat'))threadObserver.observe(row);
+  }
   drawWatches(map);
   if (owner && document.activeElement===document.body)restoreFocus(owner);
 }
@@ -251,13 +286,13 @@ function clearScope(preserve=false) {
   clearActivity(preserve);
   browseSerial++; quickSerial++;
   displayedRule=null; displayedJump=null;pendingMainIndex=-1;pendingQuickIndex=0;
-  closePanels(); prefs=readPrefs('{}'); rule=defaultRule(); page=emptyPage(); quickPage=emptyPage();
+  closePanels(); prefs=readPrefs('{}'); flags={}; rule=defaultRule(); page=emptyPage(); quickPage=emptyPage();
   chatPanel.load('');
   scope=''; initialized=false; first=true; active=''; selected=-1; histories=[]; limit=80; returnSpot=null;
   query.value=''; jump.value=''; feed.scrollTop=0; el('toast').hidden=true;
   draw(); if(isQuick())drawQuick(true);
 }
-type LoadedState={scope:string;prefs:string;quick:boolean;chatAvailable?:boolean;watchScopeInterrupted?:boolean};
+type LoadedState={scope:string;prefs:string;flags:ThreadFlags;quick:boolean;chatAvailable?:boolean;watchScopeInterrupted?:boolean};
 let pendingStateRead:Promise<LoadedState>|null=null;
 async function loadState(refreshOnChange=true) {
   const serial=++loadSerial;
@@ -274,6 +309,7 @@ async function loadState(refreshOnChange=true) {
     if(suspended && !recovery && value.scope!==suspended.partial)forgetSuspended();
     if(initialized && scope===value.scope){chatPanel.setAvailable(chatAvailable);return;}
     clearScope(!!suspended); scope=value.scope; prefs=readPrefs(value.prefs); initialized=true; quickOnly=value.quick;
+    flags=value.flags ?? {};
     chatPanel.load(scope,quickOnly,chatAvailable);
     error=''; draw();
     if(recovery){
@@ -533,6 +569,39 @@ function saveView() {
 function resetFilters() {
   changeRule({...defaultRule(),text:rule.text,sort:rule.sort,mode:rule.mode});
 }
+function flagItem(key:string, run?:Row) {
+  const verb=flags[key]===undefined?'Add flag':'Edit flag';
+  const name=run ? [verb,new Date(run.updated).toLocaleString(),run.title].join(' · ') : verb+'…';
+  return {name,key:'edit-flag',value:key,icon:'flag'};
+}
+function threadMenu(owner:HTMLElement, row:Row, point?:MouseEvent) {
+  showMenu(owner,[{name:row.title || 'Untitled thread'},flagItem(row.key),
+    {name:row.pinned?'Unpin thread':'Pin thread',key:'pin-thread',value:row.key,icon:'pin'},
+    {name:'Edit tags…',key:'thread-tags',value:row.key,icon:'bookmark'},
+    {name:'Thread details',key:'details',value:row.key,icon:'list'}],point);
+}
+function mapMenu(node:SVGElement, point?:MouseEvent, flaggedOnly=false) {
+  const key=node.dataset.key!;
+  const schedule=page.map?.schedules.find(s=>s.key===key);
+  const keys=schedule ? schedule.runs.filter(k=>!flaggedOnly || flags[k]!==undefined) : [key];
+  const items=keys.map(k=>flagItem(k,schedule ? getRow(k) : undefined));
+  tooltips.hide();
+  showMenu(node,[{name:node.dataset.mapTitle!},...items],point);
+}
+function editFlag(key:string) {
+  const row=getRow(key);
+  if(!row || !initialized || isQuick() || page.scope!==scope || displayedRule!==rule)return;
+  const current=flags;
+  tooltips.hide();
+  flagPanel(row,flags[key],async comment=>{
+    await invoke('set_thread_flag',{scope,key,comment});
+    if(current!==flags)return;
+    if(comment===null)delete flags[key];else flags[key]=comment;
+    const top=rows.querySelector('.map-details')?.scrollTop;
+    draw();
+    if(top)rows.querySelector('.map-details')?.scrollTo(0,top);
+  });
+}
 function handle(owner:HTMLElement) {
   const a=owner.dataset.action, key=owner.dataset.key||'', p=page.projects.find(v=>v.key===key);
   const member=p?projectMembers(p):[];
@@ -568,6 +637,15 @@ function handle(owner:HTMLElement) {
       draw(); void browse(true);
       break;
     case 'map-node':active=key;markActive(false);mapNode(key)?.focus();break;
+    case 'map-chat':{
+      if(!initialized || !showsMap() || isQuick() || page.scope!==scope || displayedRule!==rule)break;
+      const row=page.results.find(r=>r.key===key);
+      if(!row || row.archived)break;
+      tooltips.hide();
+      const issue=chatPanel.startSide(scope,row);
+      if(issue)notice(issue);
+      break;
+    }
     case 'map-locate':{
       const node=mapNode(key);
       if(node){active=key;markActive(false);node.focus({preventScroll:true});node.scrollIntoView({block:'nearest'});}
@@ -603,9 +681,9 @@ function handle(owner:HTMLElement) {
       for(const [from,to] of Object.entries(prefs.org.groups)){if(member.includes(from)||member.includes(to))delete prefs.org.groups[from];}
       prefs.org.split=applySet(prefs.org.split,member,a==='split');orgChanged();
     }break;
-    case 'thread-options':{
-      const t=getRow(key);if(t)showMenu(owner,[{name:t.title},{name:t.pinned?'Unpin thread':'Pin thread',key:'pin-thread',value:key,icon:'pin'},{name:'Edit tags…',key:'thread-tags',value:key,icon:'bookmark'},{name:'Thread details',key:'details',value:key,icon:'list'}]);break;
-    }
+    case 'thread-options':{const t=getRow(key);if(t)threadMenu(owner,t);break;}
+    case 'edit-flag':editFlag(key);break;
+    case 'run-flags':{const node=mapNode(key);if(node)mapMenu(node,undefined,true);break;}
     case 'pin-thread':if(getRow(key)?.pinned&&!prefs.org.pins.includes(key)){notice('Pinned in the source app.');break;}prefs.org.pins=toggle(prefs.org.pins,key);orgChanged();break;
     case 'thread-tags':{const t=getRow(key);if(t)editOrg([key],t.title,false);break;}
     case 'details':{const t=getRow(key);if(t)showForm('Thread details','<p>'+esc([providerName(t.provider),t.project,t.section,t.branch].filter(Boolean).join(' · '))+'</p><label>Title<input readonly value="'+esc(t.title)+'"></label><p>'+esc(t.path)+'</p>','',()=>{});break;}
@@ -624,12 +702,18 @@ document.addEventListener('click',e=>{
   handle(owner);
 });
 rows.addEventListener('dblclick',e=>{
+  if(e.target instanceof Element && e.target.closest('.map-flag-mark'))return;
   const node=e.target instanceof Element?e.target.closest<SVGElement>('.map-node'):null;
   if(node?.dataset.key)void open(node.dataset.key);
 });
 document.addEventListener('contextmenu',e=>{
-  const owner=e.target instanceof Element?e.target.closest<HTMLElement>('.projectLink,.thread'):null;
+  if(!(e.target instanceof Element) || !rows.contains(e.target) || displayedRule!==rule)return;
+  const node=e.target.closest<SVGElement>('.map-node');
+  if(node){e.preventDefault();mapMenu(node,e);return;}
+  const owner=e.target.closest<HTMLElement>('.projectLink,.thread,.row-flag');
   if(!owner)return;e.preventDefault();
+  const row=getRow(owner.dataset.key!);
+  if(row){tooltips.hide();threadMenu(owner,row,e);return;}
   const button=owner.parentElement?.querySelector<HTMLElement>('[data-action$="-options"]');
   if(button)handle(button);
 });
@@ -645,6 +729,9 @@ function mapKeys(e:KeyboardEvent, node:SVGElement) {
   const nodes=Array.from(rows.querySelectorAll<SVGElement>('.map-node')), at=nodes.indexOf(node);
   let target=node;
   switch(e.key){
+    case 'ContextMenu':case 'F10':
+      if(e.key==='ContextMenu' || e.shiftKey){e.preventDefault();mapMenu(node);}
+      return;
     case 'ArrowRight':case 'ArrowDown':target=nodes[Math.min(nodes.length-1,at+1)];break;
     case 'ArrowLeft':case 'ArrowUp':target=nodes[Math.max(0,at-1)];break;
     case 'Home':target=nodes[0];break;

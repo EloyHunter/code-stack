@@ -94,6 +94,53 @@ test('thread list puts the title first and keeps app and branch in the accessibl
   assert.match(ui.thread(row,'quick','',false),/class="tile"/);
 });
 
+test('Threads reserves independent read and activity markers, also during a search', () => {
+  for(const query of ['', 'Button']) {
+    const html=ui.thread(row,'threads',query,false);
+    assert.match(html,/class="thread-read".*class="subject ell".*class="thread-state".*class="source-glyph"/);
+    assert.match(html,/data-action="open" data-key="thread&quot;1"/);
+    assert.doesNotMatch(html,/<img>/);
+  }
+  assert.match(ui.layoutSwitch('threads'),/read-legend.*Unread.*Seen/);
+  for(const style of ['nested','quick','flat'])assert.doesNotMatch(ui.thread(row,style,'',false),/thread-read|thread-state/);
+});
+
+test('list indicators distinguish confirmed, estimated and missing receipts from activity', () => {
+  const status = (changes={}) => ui.threadIndicators({state:'working',finishedAt:null,unread:null,inferred:false,...changes},100);
+  assert.equal(status().read,'');
+  assert.equal(status().receipt,'Read status unavailable');
+  assert.match(status().badge,/Working/);
+  assert.equal(status({unread:false}).receipt,'Seen');
+  assert.equal(status({unread:false,unreadInferred:true}).receipt,'Possibly seen');
+  assert.equal(status({unread:true,unreadInferred:true}).receipt,'Possibly unread');
+  assert.match(status({inferred:true}).status,/estimated/);
+  assert.match(status({state:'waiting'}).badge,/Waiting/);
+  assert.match(status({state:'stopped'}).badge,/Stopped/);
+  assert.equal(status({state:'unknown',unread:true}).read,'unread');
+  assert.equal(ui.threadIndicators(undefined,100).badge,'');
+  assert.equal(status({state:'finished',finishedAt:101}).badge,'');
+  assert.equal(status({state:'finished',finishedAt:10,inferred:true}).badge,'');
+});
+
+test('a visible row updates in place, expires the check and keeps unread until a receipt arrives', () => {
+  const dot={dataset:{},classList:{toggle(){}}}, signal={dataset:{}};
+  const button={title:'Thread · Project',querySelector:s=>s==='.thread-read'?dot:signal,
+    setAttribute(key,value){this[key]=value;}};
+  const item={state:'finished',finishedAt:10,unread:true,inferred:false};
+  ui.updateThreadActivity(button,item,600009);
+  assert.match(signal.innerHTML,/Finished/);
+  assert.equal(button['aria-label'],'Thread · Project · Finished · Unread');
+  ui.updateThreadActivity(button,item,600010);
+  assert.equal(signal.innerHTML,'');
+  assert.equal(dot.dataset.read,'unread');
+  ui.updateThreadActivity(button,{...item,unread:false},600011);
+  assert.equal(dot.dataset.read,'seen');
+  assert.equal(button['aria-label'],'Thread · Project · Finished · Seen');
+  ui.updateThreadActivity(button,undefined,600012);
+  assert.equal(dot.dataset.read,'');
+  assert.doesNotMatch(button['aria-label'],/Seen|Unread|Finished/);
+});
+
 test('results preserve destination, branch highlighting and literal user content', () => {
   const html=ui.thread(row,'flat','button',true);
   assert.match(html,/fix\/<mark>Button<\/mark>/);
@@ -169,6 +216,93 @@ function session(respond) {
   chat.reset('scope-one');
   return {chat,calls};
 }
+
+test('side chat keeps the original draft and workspace separate and forks only on Send', async () => {
+  const row = {key:'a'.repeat(64),provider:'claude',title:'Local only',path:'/private'};
+  const {chat,calls} = session(key => {
+    if (key === 'chat_agents') return [readyAgent('codex'),readyAgent('opus')];
+    if (key === 'chat_side') return {source:'binding',answer:'<b>Nearly done</b>'};
+    throw Error('unexpected command');
+  });
+  await chat.refreshAgents();
+  chat.thread = sampleThread('original');
+  chat.draft = 'Private unsent draft';
+  chat.context = 'Private overview';
+  assert.equal(chat.startSide('scope-one',row),'');
+  assert.equal(chat.draft,'');
+  assert.equal(chat.context,'');
+  assert.equal(chat.thread,null);
+  chat.select('codex');
+  await chat.list();
+  await chat.attach();
+  assert.equal(chat.agent,'opus');
+  assert.match(ui.destination(chat),/Claude.*fresh copy/);
+  assert.match(ui.conversation(chat),/How is this thread going/);
+  await chat.suggest(0);
+  assert.equal(calls.length,1);
+  await chat.send();
+  assert.equal(calls.at(-1).key,'chat_side');
+  const first = calls.at(-1).args;
+  assert.equal(first.key,row.key);
+  assert.equal(first.agent,'opus');
+  assert.deepEqual(first.recent,[]);
+  assert.equal(first.source,null);
+  assert.doesNotMatch(JSON.stringify(first),/Private|original|Local only|\/private/);
+  assert.match(ui.conversation(chat),/&lt;b&gt;Nearly done/);
+  chat.draft = 'Any blockers?';
+  await chat.send();
+  assert.equal(calls.at(-1).args.source,'binding');
+  assert.deepEqual(calls.at(-1).args.recent,[{question:first.text,answer:'<b>Nearly done</b>'}]);
+  chat.endSide();
+  assert.equal(chat.agent,'codex');
+  assert.equal(chat.thread.id,'original');
+  assert.equal(chat.draft,'Private unsent draft');
+  assert.equal(chat.context,'Private overview');
+  assert.equal(chat.side,null);
+  assert.deepEqual(calls.map(c=>c.key),['chat_agents','chat_side','chat_side']);
+});
+
+test('a side chat cannot retarget a send or leak a late answer after profile change', async () => {
+  const row = {key:'b'.repeat(64),provider:'codex',title:'One'};
+  const task = deferred();
+  const {chat,calls} = session(key => {
+    if (key==='chat_agents') return [readyAgent('codex')];
+    if (key==='chat_side') return task.promise;
+    if (key!=='chat_cancel') throw Error('unexpected command');
+  });
+  await chat.refreshAgents();
+  assert.ok(chat.startSide('wrong',row));
+  assert.ok(chat.startSide('scope-one',{...row,archived:true}));
+  assert.ok(chat.startSide('scope-one',{...row,key:'last'}));
+  assert.equal(chat.startSide('scope-one',row),'');
+  chat.draft='Status?';
+  const pending=chat.send();
+  chat.endSide();
+  assert.ok(chat.startSide('scope-one',{...row,key:'c'.repeat(64)}));
+  assert.equal(chat.side.key,row.key);
+  await chat.send();
+  chat.reset('new');
+  task.resolve({answer:'stale',source:'old'});
+  await pending;
+  assert.equal(chat.side,null);
+  assert.doesNotMatch(ui.conversation(chat),/stale/);
+  assert.deepEqual(calls.map(c=>c.key),['chat_agents','chat_side','chat_cancel']);
+  assert.equal(calls[1].args.request,calls[2].args.request);
+});
+
+test('a failed fork leaves the draft intact and never sends an ordinary message', async () => {
+  const {chat,calls}=session(key=>{
+    if(key==='chat_agents')return [readyAgent('codex')];
+    throw 'Fork unavailable';
+  });
+  await chat.refreshAgents();
+  chat.startSide('scope-one',{key:'e'.repeat(64),provider:'codex',title:'Test'});
+  chat.draft='Progress?';
+  await chat.send();
+  assert.equal(chat.draft,'Progress?');
+  assert.equal(chat.error,'Fork unavailable');
+  assert.deepEqual(calls.map(c=>c.key),['chat_agents','chat_side']);
+});
 
 test('workspace preview uses a fresh unfiltered metadata query and excludes native fields, hidden and inactive projects', async () => {
   let outgoing;

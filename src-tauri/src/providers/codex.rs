@@ -5,6 +5,9 @@ use std::time::Duration;
 
 #[path = "activity_codex.rs"]
 pub(super) mod activity;
+#[path = "codex_sidebar.rs"]
+mod sidebar;
+pub(super) const HISTORY_DB: &str = "thread_history_1.sqlite";
 
 pub(super) fn validate_sidecars(path: &Path, suffixes: &[&str]) -> ReadResult<()> {
     for &suffix in suffixes {
@@ -344,7 +347,8 @@ pub(super) fn scan(home: &Path, expected: &str) -> ReadResult<Snapshot> {
     } else {
         format!("{unavailable} conversation files are unavailable.")
     };
-    let links = spawn_links(&profile.state, &threads);
+    let mut links = spawn_links(&profile.state, &threads);
+    sidebar::extend(home, &profile.state, &threads, &mut links);
     Ok(Snapshot { projects: catalog.projects, threads, links, schedules: vec![], note: format!(
         "Profile identified from local sidebar and ownership metadata. {unowned} records lack verified ownership. {availability}") })
 }

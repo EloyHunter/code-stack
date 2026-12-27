@@ -13,11 +13,32 @@ cover keyboard access, date ranges and filtering.
   without opening the conversation.
 - A scheduled task groups its runs and reflects the latest listed run. Open
   its details to choose an individual run to watch.
+- A numbered orchestrator shows how many Codex sidebar chats are visible.
+  Select it to highlight the group. Select a child and choose **Created by**
+  to return to its parent.
 
 [Activity tracking](../src-tauri/src/activity.rs) uses local signals. Codex
 can supply lifecycle events and a scoped read receipt. For Claude, the app
 needs to observe a completed-turn counter advance. The last focus time gives
 an estimate of read status. An update time alone cannot establish completion.
+
+## Sidebar chats and flags
+
+The [Codex adapter](../src-tauri/src/providers/codex_sidebar.rs) checks
+agent-created conversations in the verified profile. A link requires a
+unique owner of the first root turn and a one-to-one time match with a
+completed thread creation. Explicit spawn links take priority. Missing or
+ambiguous evidence leaves a conversation unlinked. Indexing requires no
+model call.
+
+**Start new chat** opens a separate discussion about a specific conversation.
+Sending a question requests a fork from its provider. Code Stack checks that
+the provider returned a different session ID. Ending the discussion clears
+the side exchanges and restores the previous Agent draft.
+
+Flags follow a conversation across Projects, Threads and Map. The local
+preferences database stores each comment under a profile and thread key.
+An empty comment keeps the flag. Removing the flag deletes its row.
 
 ## Watches
 
@@ -32,3 +53,8 @@ loss of a provider hides titles while the app waits for the same profiles.
 keyboard focus, overlapping circles, narrow layouts and a change of profiles.
 Native notification delivery, VoiceOver, end-to-end provider transitions and
 Windows behavior still require separate checks.
+
+For 0.3.7, synthetic fixtures covered a creator, an orchestrator and sixteen
+sidebar chats, including return navigation, flags and keyboard focus.
+Chromium and a macOS WKWebView displayed the group at desktop and narrow
+widths. The [README screenshots](../README.md) use fictional data.

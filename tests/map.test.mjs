@@ -103,6 +103,46 @@ test('details give both directions a reason and open through the ordinary action
 
 const schedule = (parent, runs, extra={}) => ({key:'s', name:'Nightly check', parent, count:runs.length, runs, ...extra});
 
+test('one flag follows a conversation into Threads, search and project rows, independent of title and activity', () => {
+  const target=row('a'), duplicate=row('b','p1',{title:target.title});
+  const flags={a:'Review "quotes" & <img>\nNext line'};
+  const activity={a:{state:'working',unread:true}};
+  const data=page([target,duplicate],[link('b','a','side')]);
+  const html=ui.mapView(data,900,{flags,activity});
+  assert.equal(html.match(/class="map-flag-mark"/g).length,1);
+  assert.match(html,/class="map-flag-mark"[^>]+data-action="edit-flag" data-key="a"/);
+  assert.match(html,/class="map-working"/);
+  assert.match(html,/class="map-unread"/);
+  assert.match(ui.mapDetails(data,'a',{flags}),/Edit flag for Title a/);
+  assert.match(ui.mapDetails(data,'b',{flags}),/Add flag to Title a/);
+  for (const style of ['threads','flat','nested']) {
+    const item=ui.thread(target,style,'Title',false,0,flags);
+    assert.match(item,/<\/button><button class="flag-button row-flag flagged" data-action="edit-flag" data-key="a"/);
+    for(const content of [item,html]) {
+      assert.match(content,/data-flag-comment="Review &quot;quotes&quot; &amp; &lt;img&gt;\nNext line"/);
+      assert.doesNotMatch(content,/<img>/);
+    }
+    assert.doesNotMatch(ui.thread(duplicate,style,'',false,0,flags),/edit-flag/);
+  }
+  assert.doesNotMatch(ui.mapView(data,900,{flags:{}}),/map-flag-mark/);
+});
+
+test('a blank flag stays visible and grouped flags target individual scheduled runs', () => {
+  const data=page([row('a'),row('new'),row('old')],[],[],{schedules:[schedule('a',['new','old'])]});
+  const flags={old:''};
+  const html=ui.mapView(data,640,{flags});
+  assert.match(html,/data-flag-comment="" data-action="map-node" data-key="s"/);
+  assert.match(html,/data-action="edit-flag" data-key="old"/);
+  assert.match(ui.thread(row('old'),'threads','',false,0,flags),/row-flag flagged/);
+  flags.new='Check again';
+  const group=ui.mapView(data,640,{flags});
+  assert.match(group,/data-flag-comment="2 flagged runs"/);
+  assert.match(group,/data-action="run-flags" data-key="s"/);
+  const details=ui.mapDetails(data,'s',{flags});
+  assert.deepEqual([...details.matchAll(/data-action="edit-flag" data-key="([^"]+)"/g)].map(m=>m[1]),['new','old']);
+  assert.doesNotMatch(ui.mapDetails(data,'a',{flags}),/Edit flag/);
+});
+
 test('small nodes expose the escaped full hover and focus title before opening', () => {
   const data = page([row('a'),row('b','none',{title:'Side <draft> review'}),row('r')], [link('a','b','side')],
     [],{schedules:[schedule('a',['r'],{name:'Nightly <check>'})]});
@@ -149,6 +189,18 @@ test('a recent modification alone gives neither a working nor finished nor unrea
   const html = ui.mapView(doc,640);
   assert.match(html,/data-map-status="Status unavailable"/);
   assert.doesNotMatch(html,/class="map-(working|finish|unread)"/);
+});
+
+test('side chat targets a conversation or the selected run, never a schedule or its parent', () => {
+  const data = page([row('a'),row('b','p1',{title:'<img> "child"'}),row('r1'),row('r2')],
+    [link('a','b','side')],[],{schedules:[schedule('a',['r1','r2'])]});
+  const targets = key => [...ui.mapDetails(data,key).matchAll(/data-action="map-chat" data-key="([^"]+)"/g)].map(m=>m[1]);
+  assert.deepEqual(targets('a'),['a']);
+  assert.deepEqual(targets('b'),['b']);
+  assert.deepEqual(targets('s'),['r1','r2']);
+  assert.deepEqual(targets('missing'),[]);
+  assert.match(ui.mapDetails(data,'b'),/Start new chat/);
+  assert.doesNotMatch(ui.mapDetails(data,'b'),/<img>/);
 });
 
 test('watch controls apply to individual conversations and allow removal from the Map', () => {
@@ -247,4 +299,51 @@ test('satellites stay small, close to their parent and clear of every other circ
     // The most connected circle of each project is placed first, with free space around it.
     if (parent === 'k0' || parent === 'k1') assert.ok(Math.hypot(at.get(key).x-at.get(parent).x,at.get(key).y-at.get(parent).y) < 90);
   }
+});
+
+test('a Codex orchestrator can have both a creator and 16 sidebar chats', () => {
+  const children=Array.from({length:16},(_,i)=>'child'+i);
+  const data=page(['origin','hub',...children].map(key=>row(key,'p',{provider:'codex'})),
+    [link('origin','hub','sidebar'),...children.map(child=>link('hub',child,'sidebar'))]);
+  const {nodes,links}=ui.mapModel(data);
+  const hub=nodes.get('hub');
+  assert.equal(hub.sidebarParent,'origin');
+  assert.equal(hub.parent,undefined);
+  assert.deepEqual(hub.sidebarChildren,children);
+  assert.ok(children.every(child=>nodes.get(child).parent==='hub'));
+  const items=[...nodes.values()].map(({row,parent})=>({key:row.key,group:row.projectKey,parent}));
+  const layout=ui.mapLayout(items,links,320);
+  assert.deepEqual(ui.mapLayout([...items].reverse(),[...links].reverse(),320),layout);
+  const at=new Map(layout.circles.map(c=>[c.key,c])), center=at.get('hub');
+  assert.equal(center.r,ui.circleRadius(17));
+  assert.equal(at.size,18);
+  assert.ok(at.get('origin').y < center.y && center.r > at.get('origin').r);
+  const distances=children.map(child=>Math.hypot(at.get(child).x-center.x,at.get(child).y-center.y));
+  assert.ok(Math.max(...distances)-Math.min(...distances)<0.001);
+  for(const a of layout.circles)for(const b of layout.circles)if(a!==b)
+    assert.ok(Math.hypot(a.x-b.x,a.y-b.y)>=a.r+b.r+13.99);
+  const html=ui.mapView(data,900,{flags:{hub:'Follow up'}});
+  assert.match(html,/map-sidebar-count[^>]*>16<\/text>/);
+  assert.match(html,/Orchestrator · 16 sidebar chats/);
+  assert.match(html,/data-flag-comment="Follow up"/);
+  assert.equal(html.match(/class="map-node small"/g).length,16);
+  assert.equal(html.match(/<line /g).length,17);
+  const details=ui.mapDetails(data,'hub');
+  assert.match(details,/Created by<\/span><span class="ell">Title origin/);
+  assert.match(details,/16 sidebar chats<\/h3>/);
+  assert.equal(details.match(/data-action="map-node"/g).length,17);
+  assert.match(ui.mapDetails(data,'child5'),/Created by<\/span><span class="ell">Title hub/);
+  assert.match(ui.mapDetails(data,'child5'),/data-action="open" data-key="child5"/);
+});
+
+test('Codex sidebar links respect project boundaries, hidden endpoints and duplicate links', () => {
+  const a=row('a','p1',{provider:'codex'}),b=row('b','p2',{provider:'codex'});
+  const links=[link('a','b','sidebar'),link('a','b','sidebar'),link('a','missing','sidebar')];
+  const result=ui.mapModel(page([a,b],links));
+  assert.deepEqual(result.nodes.get('a').sidebarChildren,['b']);
+  assert.equal(result.nodes.get('b').row.projectKey,'p2');
+  assert.equal(result.nodes.get('b').parent,undefined);
+  assert.equal(result.links.length,1);
+  assert.doesNotMatch(ui.mapView(page([b],links),500),/data-sidebar-parent|map-sidebar-count/);
+  assert.doesNotMatch(ui.mapView(page([a,b],[link('a','b')]),500),/data-sidebar-parent|map-sidebar-count/);
 });

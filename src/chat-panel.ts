@@ -4,7 +4,7 @@ import { chatWidth } from './model';
 import { conversation, destination, historyView, iconButton, mark } from './chat-view';
 import { escapeHtml as esc } from './helpers.mjs';
 import { ic } from './icons';
-import type { Prefs } from './model';
+import type { Prefs, Row } from './model';
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const overlay = window.matchMedia('(max-width: 1150px)');
@@ -93,24 +93,33 @@ export function createChatPanel(getPrefs: () => Prefs, save: () => void, reloadP
   }
   function draw() {
     const name = agentName(chat.agent), locked = !chat.available || !!chat.pending || chat.loading, status = chat.status;
-    panel.querySelectorAll<HTMLButtonElement>('[data-chat="history"],[data-chat="new"]').forEach(b => b.disabled = locked);
+    panel.querySelector('.chat-header h2')!.textContent = chat.side ? 'Side chat' : 'Agent chat';
+    panel.querySelectorAll<HTMLButtonElement>('[data-chat="history"],[data-chat="new"]').forEach(b => {
+      b.disabled = locked;
+      b.hidden = !!chat.side;
+    });
     panel.querySelector('[data-chat="history"]')?.setAttribute('aria-pressed', String(chat.browsing));
     const models = byId('chat-models');
-    models.hidden = chat.browsing;
+    models.hidden = chat.browsing || !!chat.side;
     fill(models, (['codex', 'opus'] as const).map(id =>
       '<button data-chat="' + id + '" aria-pressed="' + (chat.agent === id) + '"' + (locked || chat.thread?.archived ? ' disabled' : '') + '>' +
       mark(id) + agentName(id) + (chat.agent === id ? ic('check', 'model-check') : '') + '</button>').join(''));
     drawModel(locked);
     const title = byId('chat-title');
-    title.hidden = !chat.browsing && !chat.thread;
-    fill(title, chat.browsing ? '<h3>Chat history</h3>' + iconButton('back', 'x', 'Return to chat', chat.loading) :
+    title.hidden = !chat.browsing && !chat.thread && !chat.side;
+    const stamp = chat.side?.updated ? new Date(chat.side.updated).toLocaleString(undefined, {dateStyle:'medium',timeStyle:'short'}) : '';
+    fill(title, chat.side ? '<div class="side-source"><small>' + mark(chat.agent) + (chat.agent === 'opus' ? 'Claude' : 'Codex') +
+      (stamp ? ' · ' + esc(stamp) : '') + '</small><h3>' + esc(chat.side.title) + '</h3></div><button class="ctl" data-chat="end-side" title="Discard this side chat and return to Agent"' +
+      (locked ? ' disabled' : '') + '>End chat</button>' :
+      chat.browsing ? '<h3>Chat history</h3>' + iconButton('back', 'x', 'Return to chat', chat.loading) :
       '<h3 class="ell">' + esc(chat.thread?.title || '') + '</h3>' +
       (chat.thread?.archived ? '<button data-chat="restore" class="ctl">Restore chat</button>' : ''));
-    const forceScroll = lastConversation !== (chat.thread?.id || '') || wasHistory !== chat.browsing;
+    const current = chat.side?.key || chat.thread?.id || '';
+    const forceScroll = lastConversation !== current || wasHistory !== chat.browsing;
     if (forceScroll) { followEnd = true; readingTop = 0; }
     fill(scroll, chat.browsing ? historyView(chat) : conversation(chat));
     if (forceScroll && chat.browsing) scroll.scrollTop = 0;
-    lastConversation = chat.thread?.id || '';
+    lastConversation = current;
     wasHistory = chat.browsing;
     const alert = byId('chat-alert');
     alert.hidden = !chat.error; alert.textContent = chat.error;
@@ -128,10 +137,11 @@ export function createChatPanel(getPrefs: () => Prefs, save: () => void, reloadP
     attachment.hidden = (!chat.context && !chat.preparing) || !!chat.pending;
     byId('chat-att-title').textContent = chat.preparing ? 'Preparing workspace overview…' : 'Overview for ' + name;
     byId('chat-preview').textContent = chat.context;
-    attach.disabled = locked;
+    attach.hidden = !!chat.side;
+    attach.disabled = locked || !!chat.side;
     attach.setAttribute('aria-pressed', String(!!chat.context || chat.preparing));
     input.readOnly = locked;
-    input.placeholder = 'Message ' + name + '…';
+    input.placeholder = chat.side ? 'Ask about this thread…' : 'Message ' + name + '…';
     const draft = chat.pending ? '' : chat.draft;
     if (input.value !== draft) input.value = draft;
     byId('chat-destination').textContent = destination(chat);
@@ -254,6 +264,7 @@ export function createChatPanel(getPrefs: () => Prefs, save: () => void, reloadP
     const action = button.dataset.chat, id = button.closest<HTMLElement>('[data-id]')?.dataset.id;
     switch (action) {
       case 'close': show(false); break;
+      case 'end-side': chat.endSide(); focusPanel(); break;
       case 'new': chat.newThread(); focusPanel(); break;
       case 'history': if (chat.browsing) chat.closeHistory(); else void historyAction(button, () => chat.list()); break;
       case 'back': chat.closeHistory(); focusPanel(); break;
@@ -296,7 +307,12 @@ export function createChatPanel(getPrefs: () => Prefs, save: () => void, reloadP
       if (!panel.hidden) void chat.refreshAgents();
     },
     focus() { if (!panel.hidden) void chat.refreshAgents(); },
-    invalidateContext() { if (chat.context || chat.preparing) chat.detach(); },
+    startSide(scope:string, row:Row) {
+      const issue = chat.startSide(scope,row);
+      if (!issue || chat.side || chat.pending) show(true);
+      return issue;
+    },
+    invalidateContext() { chat.invalidateContext(); },
     escape(target: EventTarget | null) {
       if (panel.hidden || !(overlay.matches || target instanceof Node && panel.contains(target))) return false;
       show(false);

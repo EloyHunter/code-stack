@@ -1,8 +1,8 @@
 import { escapeHtml as esc, relativeAge } from './helpers.mjs';
-import { ic, projectColors, symbol } from './icons';
+import { flagPath, ic, projectColors, symbol } from './icons';
 import { providerName } from './model';
 import type { MapLink, MapSchedule, Page, Row } from './model';
-import { action, count } from './render';
+import { action, count, flagButton } from './render';
 import { activityLabel, marks, watchButton } from './map-activity';
 import type { ActivityView } from './map-activity';
 
@@ -21,7 +21,10 @@ const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 
 export const circleRadius = (lines: number) => Math.min(30, 8 + 4 * Math.sqrt(lines));
 
-interface MapNode { row: Row; parent?: string; schedule?: MapSchedule }
+interface MapNode {
+  row: Row; parent?: string; schedule?: MapSchedule;
+  sidebarParent?: string; sidebarChildren?: string[];
+}
 export interface MapModel { nodes: Map<string, MapNode>; links: MapLink[] }
 
 /** Folds the runs of a schedule into one node, and moves satellites into their parent's project. */
@@ -45,6 +48,10 @@ export function mapModel(page: Page): MapModel {
     seen.add(pair);
     links.push({parent, child, kind: link.kind});
     if (link.kind === 'side') to.parent ??= parent;
+    if (link.kind === 'sidebar') {
+      to.sidebarParent = parent;
+      (from.sidebarChildren ??= []).push(child);
+    }
   }
   // A satellite can have satellites. Stop at a repeated key in case the records form a loop.
   const rootOf = (key: string) => {
@@ -59,6 +66,14 @@ export function mapModel(page: Page): MapModel {
     if (!node.parent) continue;
     const {project, projectKey} = rootOf(key);
     node.row = {...node.row, project, projectKey};
+  }
+  // A Codex sidebar chat may itself coordinate many chats. Only leaf
+  // conversations in the same project shrink to satellites.
+  for (const node of nodes.values()) {
+    if (node.sidebarParent && !node.sidebarChildren &&
+        nodes.get(node.sidebarParent)?.row.projectKey === node.row.projectKey) {
+      node.parent = node.sidebarParent;
+    }
   }
   return {nodes, links};
 }
@@ -76,7 +91,7 @@ export function neighboursOf(keys: string[], links: MapLink[]): Neighbours {
 
 // Take the first free point on a spiral around the connected circle, or around the
 // center. Every accepted point clears all earlier circles, so none can overlap.
-function pack(members: MapItem[], neighbours: Neighbours): Circle[] {
+function pack(members: MapItem[], neighbours: Neighbours, sidebarParents: Map<string,string>): Circle[] {
   const placed: Circle[] = [], waiting = new Set(members.map(item => item.key)), tried = new Map<string, number>();
   const satellites = new Map<string, string[]>(), small = new Set<string>();
   for (const {key, parent} of members) {
@@ -84,25 +99,42 @@ function pack(members: MapItem[], neighbours: Neighbours): Circle[] {
     small.add(key);
     satellites.set(parent, [...satellites.get(parent) ?? [], key]);
   }
-  const place = (key: string, anchor?: Circle) => {
+  type Point = {x: number; y: number};
+  const place = (key: string, anchor?: Circle, preferred?: Point) => {
     const r = small.has(key) ? SATELLITE : circleRadius(neighbours.get(key)!.length), around = anchor?.key ?? '';
+    const fits = (x: number, y: number) => !placed.some(c => (c.x - x) ** 2 + (c.y - y) ** 2 < (c.r + r + GAP) ** 2);
+    if (preferred && fits(preferred.x,preferred.y)) return {key, r, ...preferred};
     for (let step = tried.get(around) ?? 0; ; step++) {
       const distance = STEP * Math.sqrt(step), angle = step * GOLDEN_ANGLE;
       const x = (anchor?.x ?? 0) + distance * Math.cos(angle), y = (anchor?.y ?? 0) + distance * Math.sin(angle);
-      if (placed.some(c => (c.x - x) ** 2 + (c.y - y) ** 2 < (c.r + r + GAP) ** 2)) continue;
+      if (!fits(x,y)) continue;
       tried.set(around, step);
-      const circle = {key, x, y, r};
-      placed.push(circle);
-      return circle;
+      return {key, x, y, r};
     }
   };
   const queue: Circle[] = [];
   // Satellites take the free points nearest their parent before anything else can.
-  const add = (key: string, anchor?: Circle) => {
+  const add = (key: string, anchor?: Circle, preferred?: Point) => {
     if (!waiting.delete(key)) return;
-    const circle = place(key, anchor);
+    const circle = place(key, anchor, preferred);
+    placed.push(circle);
     queue.push(circle);
-    for (const satellite of satellites.get(key) ?? []) add(satellite, circle);
+    const children = satellites.get(key) ?? [];
+    // Give a modest fan-out a single ring. Leave an opening toward the
+    // chat that created this orchestrator. Crowded maps use the spiral.
+    if (children.length >= 2 && children.length <= 20 && sidebarParents.has(children[0])) {
+      const parent = sidebarParents.get(key);
+      const origin = placed.find(c => c.key === parent);
+      const gap = origin || (parent && waiting.has(parent)) ? 2 : 0;
+      const step = 2 * Math.PI / (children.length + gap);
+      const distance = Math.max(circle.r + SATELLITE + GAP + 10, 15 / Math.sin(step/2));
+      const direction = origin ? Math.atan2(origin.y-circle.y,origin.x-circle.x) : -Math.PI/2;
+      const point = (angle: number) => ({x:circle.x + distance*Math.cos(angle), y:circle.y + distance*Math.sin(angle)});
+      children.forEach((child,i)=>add(child,circle,point(direction + step * (i + (gap ? 1.5 : 0)))));
+      if (parent && waiting.has(parent)) add(parent,circle,point(direction));
+    } else {
+      for (const satellite of children) add(satellite, circle);
+    }
   };
   for (const root of members) {
     add(root.key);
@@ -116,11 +148,12 @@ function pack(members: MapItem[], neighbours: Neighbours): Circle[] {
 /** Depends only on its arguments, in any order. Projects become separate clusters. */
 export function mapLayout(items: MapItem[], links: MapLink[], available: number): MapLayout {
   const neighbours = neighboursOf(items.map(item => item.key), links);
+  const sidebarParents = new Map(links.filter(l=>l.kind==='sidebar').map(l=>[l.child,l.parent]));
   const groups = new Map<string, MapItem[]>();
   for (const item of items) groups.set(item.group, [...groups.get(item.group) ?? [], item]);
   const blocks = [...groups].sort(([a, x], [b, y]) => y.length - x.length || compare(a, b)).map(([group, members]) => {
     members.sort((a, b) => Number(!!a.parent) - Number(!!b.parent) || neighbours.get(b.key)!.length - neighbours.get(a.key)!.length || compare(a.key, b.key));
-    const circles = pack(members, neighbours);
+    const circles = pack(members, neighbours, sidebarParents);
     const left = Math.min(...circles.map(c => c.x - c.r)), right = Math.max(...circles.map(c => c.x + c.r));
     const top = Math.min(...circles.map(c => c.y - c.r)), bottom = Math.max(...circles.map(c => c.y + c.r));
     const width = Math.max(MIN_CLUSTER, right - left + 2 * PADDING);
@@ -148,8 +181,8 @@ export function connections(page: Page, key: string, {nodes, links} = mapModel(p
   for (const {parent, child, kind} of links) {
     const verb = reasons[kind] ?? 'Started from';
     const row = nodes.get(child === key ? parent : child)?.row;
-    if (row && child === key) found.push({row, reason: verb});
-    else if (row && parent === key) found.push({row, reason: verb + ' this'});
+    if (row && child === key) found.push({row, reason: kind === 'sidebar' ? 'Created by' : verb});
+    else if (row && parent === key) found.push({row, reason: kind === 'sidebar' ? 'Sidebar chat' : verb + ' this'});
   }
   return found;
 }
@@ -161,10 +194,15 @@ function shorten(text: string, width: number) {
   const letters = Array.from(text), limit = Math.max(4, Math.floor(width / 7.2));
   return letters.length > limit ? letters.slice(0, limit - 1).join('') + '…' : text;
 }
-const satelliteName = ({parent, schedule}: MapNode) => schedule ? 'scheduled task with ' + count(schedule.count, 'run') : parent ? 'side chat' : '';
+function sidebarLabel(node: MapNode) {
+  const n = node.sidebarChildren?.length ?? 0;
+  if (n) return (n > 1 ? 'Orchestrator · ' : '') + count(n,'sidebar chat');
+  return node.sidebarParent ? 'Sidebar chat' : '';
+}
 function describe(page: Page, model: MapModel, node: MapNode, faded: boolean) {
   const {row} = node, related = connections(page, row.key, model);
-  return [titleOf(row), satelliteName(node), projectOf(row), providerName(row.provider), faded ? 'outside the range' : '',
+  const role = sidebarLabel(node) || (node.schedule ? 'scheduled task with ' + count(node.schedule.count, 'run') : node.parent ? 'side chat' : '');
+  return [titleOf(row), role, projectOf(row), providerName(row.provider), faded ? 'outside the range' : '',
     count(related.length, 'connection'), ...related.slice(0, 3).map(c => c.reason + ': ' + titleOf(c.row))].filter(Boolean).join(', ');
 }
 
@@ -184,21 +222,34 @@ export function mapView(page: Page, width: number, options: ActivityView = {}) {
     esc(shorten(names.get(c.group) ?? '', c.width)) + '</text>').join('');
   const circles = layout.circles.map((c, index) => {
     const node = nodes.get(c.key)!, {row, schedule} = node, small = !!node.parent, old = faded.has(c.key), position = ' cx="' + px(c.x) + '" cy="' + px(c.y) + '"';
+    const sidebarCount = node.sidebarChildren?.length ?? 0;
+    const context = [projectOf(row),providerName(row.provider),sidebarLabel(node)].filter(Boolean).join(' · ');
     const activityKey = schedule ? schedule.runs[0] ?? '' : row.key;
     const item = options.activity?.[activityKey], prefix = schedule ? 'Latest run · ' : '';
+    // A schedule has no thread of its own. Represent only its flagged, listed runs.
+    const flagged = (schedule?.runs ?? [row.key]).filter(key => options.flags?.[key] !== undefined);
+    const comment = flagged.length > 1 ? count(flagged.length,'flagged run') : options.flags?.[flagged[0]];
+    const badge = flagged.length ? '<g class="map-flag-mark" aria-hidden="true"' +
+      (flagged.length > 1 ? action('run-flags',row.key) : action('edit-flag',flagged[0])) +
+      ' transform="translate(' + px(c.x + Math.max(8,c.r * .8)) + ' ' + px(c.y + c.r * .65) + ')">' +
+      '<circle r="7.5"/><g transform="scale(.6) translate(-12 -12)">' + flagPath + '</g></g>' : '';
     return '<g class="map-node' + (small ? ' small' : '') + (old ? ' faded' : '') + '" role="button" tabindex="' + (index ? -1 : 0) + '" aria-pressed="false"' +
+      (node.sidebarParent ? ' data-sidebar-parent="' + esc(node.sidebarParent) + '"' : '') +
+      (flagged.length ? ' data-flag-comment="' + esc(comment) + '"' : '') +
       action('map-node', c.key) + ' data-map-title="' + esc(titleOf(row)) + '" data-activity-key="' + esc(activityKey) + '" data-status-prefix="' + prefix +
-      '" data-map-context="' + esc(projectOf(row)+' · '+providerName(row.provider)) + '" data-map-status="' + prefix + activityLabel(item) + '" aria-label="' + esc(describe(page, model, node, old)) + '">' +
+      '" data-map-context="' + esc(context) + '" data-map-status="' + prefix + activityLabel(item) + '" aria-label="' + esc(describe(page, model, node, old)) + (flagged.length ? ', flagged' : '') + '">' +
       (small ? '<circle class="map-hit"' + position + ' r="' + TARGET + '"/>' : '') +
       '<circle class="map-ring"' + position + ' r="' + px(c.r + (small ? 3 : 4.5)) + '"/>' +
       '<circle class="map-dot"' + position + ' r="' + px(c.r) + '" fill="' + colors.get(row.projectKey) + '"/>' +
+      (sidebarCount > 1 ? '<text class="map-sidebar-count" x="' + px(c.x) + '" y="' + px(c.y) + '" text-anchor="middle" dominant-baseline="central">' + sidebarCount + '</text>' : '') +
       (schedule ? '<text class="map-count" x="' + px(c.x) + '" y="' + px(c.y + c.r + 11) + '" text-anchor="middle">' + (schedule.count > 999 ? '999+' : schedule.count) + '</text>' : '') +
       '<g class="map-marks" aria-hidden="true" transform="translate(' + px(c.x) + ' ' + px(c.y) + ')" data-radius="' + px(c.r) + '">' +
-      marks(item, c.r, options.now ?? Date.now()) + '</g></g>';
+      marks(item, c.r, options.now ?? Date.now()) + '</g>' + badge + '</g>';
   }).join('');
   const legend = layout.clusters.slice(0, LEGEND_LIMIT).map(c => '<li><i style="background:' + colors.get(c.group) + '"></i><span class="ell">' + esc(names.get(c.group)) + '</span></li>').join('') +
     (layout.clusters.length > LEGEND_LIMIT ? '<li>' + count(layout.clusters.length - LEGEND_LIMIT, 'more project') + '</li>' : '') +
-    (all.some(node => node.parent) ? '<li><i class="small"></i>Side chats and scheduled runs</li>' : '') +
+    (all.some(node => node.sidebarChildren) ? '<li><i class="small"></i>Sidebar chats</li>' : '') +
+    (all.some(node => node.parent && !node.sidebarParent) ? '<li><i class="small"></i>Side chats and scheduled runs</li>' : '') +
     (faded.size ? '<li><i class="old"></i>Outside the range</li>' : '');
   const omitted = page.map?.omittedConnected ?? 0;
   const notice = [page.total > inRange ? 'Showing ' + inRange.toLocaleString() + ' of ' + count(page.total, 'conversation') + ', most recent first. Choose a shorter range or filter by app or project.' : '',
@@ -221,25 +272,40 @@ export function mapDetails(page: Page, key: string, options: ActivityView = {}) 
   const {row, schedule} = node, related = connections(page, key, model);
   const rows = new Map(page.results.map(item => [item.key, item]));
   const status = (id: string) => '<span data-activity-label="' + esc(id) + '">' + activityLabel(options.activity?.[id]) + '</span>';
+  const chat = (target: Row, run = false) => '<button class="ctl map-chat"' + action('map-chat',target.key) +
+    ' aria-controls="agent-panel" aria-label="Start new chat about ' + esc(titleOf(target)) +
+    (run && target.updated ? ', ' + esc(new Date(target.updated).toLocaleString()) : '') + '">' +
+    ic('agent') + (run ? 'Chat' : 'Start new chat') + '</button>';
   const runs = (schedule?.runs ?? []).map(run => rows.get(run)!).map(run => '<li class="map-run"><button' + action('open', run.key) + ' title="Open in ' + providerName(run.provider) + '"><span class="map-reason">' +
     relativeAge(run.updated) + ' · ' + status(run.key) + '</span><span class="ell">' + esc(titleOf(run)) + '</span></button>' +
-    watchButton(run.key,titleOf(run),options,true) + '</li>').join('');
-  const list = related.map(c => '<li><button' + action('map-node', c.row.key) + '><span class="map-reason">' + c.reason + '</span><span class="ell">' + esc(titleOf(c.row)) + '</span></button></li>').join('');
-  return '<h2>' + esc(titleOf(row)) + '</h2><p class="map-meta">' + symbol(row.provider) + '<span>' + esc([projectOf(row), providerName(row.provider), schedule ? 'Scheduled task' : relativeAge(row.updated)].join(' · ')) + '</span></p>' +
+    '<div class="map-run-actions">' + watchButton(run.key,titleOf(run),options,true) + chat(run,true) +
+    flagButton(run,options.flags?.[run.key],'map') + '</div></li>').join('');
+  const children = (node.sidebarChildren ?? []).map(k=>model.nodes.get(k)!.row).sort((a,b)=>b.updated-a.updated);
+  const sidebar = children.map(child=>'<li><button' + action('map-node',child.key) + ' title="' + esc(titleOf(child)) + '"><span class="ell">' + esc(titleOf(child)) + '</span></button></li>').join('');
+  const others = related.filter(c=>!node.sidebarChildren?.includes(c.row.key));
+  const list = others.map(c => '<li><button' + action('map-node', c.row.key) + '><span class="map-reason">' + c.reason + '</span><span class="ell">' + esc(titleOf(c.row)) + '</span></button></li>').join('');
+  const heading = node.sidebarParent && others.length===1 ? '' : '<h3>' + count(others.length,'connection') + '</h3>';
+  return '<div class="map-heading"><h2>' + esc(titleOf(row)) + '</h2>' + (schedule ? '' : flagButton(row,options.flags?.[key],'map')) +
+    '</div><p class="map-meta">' + symbol(row.provider) + '<span>' + esc([projectOf(row), providerName(row.provider), schedule ? 'Scheduled task' : relativeAge(row.updated)].join(' · ')) + '</span></p>' +
     (page.map?.faded.includes(key) ? '<p>No recorded activity in this range.</p>' : '') +
-    (schedule ? '' : '<p>' + status(key) + '</p><div class="map-actions"><button class="ctl solid"' + action('open', key) + '>Open in ' + providerName(row.provider) + ic('arrow') + '</button>' +
-      watchButton(key,titleOf(row),options) + '</div>') +
-    (list ? '<h3>' + count(related.length, 'connection') + '</h3><ul>' + list + '</ul>' : '<p>No recorded connections.</p>') +
+    (schedule ? '' : '<p>' + (children.length > 1 ? '<strong class="map-coordinator">Orchestrator</strong> · ' : '') +
+      status(key) + '</p><div class="map-actions"><button class="ctl solid"' + action('open', key) + '>Open in ' + providerName(row.provider) + ic('arrow') + '</button>' +
+      watchButton(key,titleOf(row),options) + chat(row) + '</div>') +
+    (list ? heading + '<ul>' + list + '</ul>' : !sidebar ? '<p>No recorded connections.</p>' : '') +
+    (sidebar ? '<h3>' + count(children.length,'sidebar chat') + '</h3><ul class="map-sidebar-list">' + sidebar + '</ul>' : '') +
     (schedule ? '<h3>' + count(schedule.count, 'run') + '</h3>' + (schedule.count > schedule.runs.length ? '<p>Showing the latest ' + schedule.runs.length + '.</p>' : '') + '<ul>' + runs + '</ul>' : '');
 }
 
 /** Shows the selection without redrawing the circles, which keeps keyboard focus. */
 export function markMap(container: HTMLElement, page: Page, key: string, options: ActivityView = {}) {
   const nodes = Array.from(container.querySelectorAll<SVGElement>('.map-node'));
-  const found = nodes.some(node => node.dataset.key === key);
+  const current = nodes.find(node => node.dataset.key === key);
+  const found = !!current;
+  const changed = current && !current.classList.contains('selected');
   for (const node of nodes) {
     const selected = node.dataset.key === key;
     node.classList.toggle('selected', selected);
+    node.classList.toggle('sidebar-related', found && (node.dataset.sidebarParent === key || node.dataset.key === current?.dataset.sidebarParent));
     node.setAttribute('aria-pressed', String(selected));
     // Without a selection the last tab stop stays where it was.
     if (found) node.setAttribute('tabindex', selected ? '0' : '-1');
@@ -248,5 +314,8 @@ export function markMap(container: HTMLElement, page: Page, key: string, options
     line.classList.toggle('on', found && (line.dataset.parent === key || line.dataset.child === key));
   }
   const details = container.querySelector('.map-details');
-  if (details) details.innerHTML = mapDetails(page, key, options);
+  if (details) {
+    details.innerHTML = mapDetails(page, key, options);
+    if (changed) details.scrollTop = 0;
+  }
 }

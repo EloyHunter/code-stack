@@ -1,6 +1,7 @@
-//! Code Stack conversations live in their own scoped database. The provider index and
-//! native chat stores are never used to construct a prompt.
+//! Ordinary Agent conversations use the scoped chat database. Side questions
+//! use transient provider forks and never join that history.
 mod runs;
+pub(crate) mod side;
 mod storage;
 #[cfg(test)]
 mod tests;
@@ -244,7 +245,8 @@ pub(crate) async fn chat_send(
         send(&path, &turn, &lease, active, |agent, prompt| {
             lease.run.reply(agent, model.as_deref(), prompt, || {
                 active(&turn.scope)?;
-                lease.check()
+                lease.check()?;
+                Ok(agent_cli::Target::New)
             })
         })
     })

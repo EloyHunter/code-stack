@@ -27,6 +27,12 @@ pub struct Run {
     child: std::sync::Mutex<Option<std::process::Child>>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Target {
+    New,
+    Fork(uuid::Uuid),
+}
+
 impl Run {
     pub fn cancel(&self) {
         self.stopped.store(true, Ordering::SeqCst);
@@ -43,7 +49,7 @@ impl Run {
         agent: &str,
         model: Option<&str>,
         prompt: &str,
-        verify: impl FnOnce() -> Result<(), String>,
+        verify: impl FnOnce() -> Result<Target, String>,
     ) -> Result<String, String> {
         #[cfg(unix)]
         {

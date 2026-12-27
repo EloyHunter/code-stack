@@ -1,5 +1,5 @@
 import { defaultRule } from './model';
-import type { AgentModels, Org, Page, Project } from './model';
+import type { AgentModels, Org, Page, Project, Row } from './model';
 
 export type AgentId = 'codex' | 'opus';
 export interface Agent {
@@ -31,6 +31,28 @@ export const bytes = (value: string) => encoder.encode(value).length;
 export const MAX_MESSAGE = 16000;
 const MAX_CONTEXT = 24000;
 export const suggestions = ['Which projects were active recently?', 'Help me plan my next coding session.'];
+const sideSuggestions = ['How is this thread going?', 'Is anything waiting on me?'];
+
+interface SideChat {
+  key: string;
+  title: string;
+  updated: number;
+  source: string | null;
+  messages: Message[];
+  previous: { agent: AgentId; thread: ChatThread | null; draft: string; context: string; error: string; browsing: boolean };
+}
+
+function sideHistory(messages: Message[]) {
+  const pairs = [];
+  let remaining = 32_000;
+  for (let i = messages.length - 2; i >= 0 && pairs.length < 6; i -= 2) {
+    const question = messages[i].text, answer = messages[i + 1].text;
+    remaining -= bytes(question) + bytes(answer);
+    if (remaining < 0) break;
+    pairs.unshift({question, answer});
+  }
+  return pairs;
+}
 
 export function overviewQuery(scope: string, org: Org) {
   return { ...defaultRule(), sort: 'activity', scope, org, expanded: [], all: [], limit: 10000 };
@@ -86,6 +108,7 @@ export class ChatSession {
   agents: Agent[] = [];
   private choices: AgentModels = {codex:null, opus:'opus'};
   thread: ChatThread | null = null;
+  side: SideChat | null = null;
   history: ChatSummary[] = [];
   draft = '';
   context = '';
@@ -116,6 +139,7 @@ export class ChatSession {
     this.agents = [];
     this.history = [];
     this.thread = null;
+    this.side = null;
     this.pending = null;
     this.draft = this.context = this.error = '';
     this.browsing = this.archived = this.checking = this.preparing = this.loading = false;
@@ -158,16 +182,17 @@ export class ChatSession {
     }
   }
   get canSuggest() {
-    return this.available && !this.thread && !this.pending && !this.loading && !this.browsing && !this.preparing && !this.draft;
+    return this.available && !this.thread && !this.side?.messages.length && !this.pending && !this.loading && !this.browsing && !this.preparing && !this.draft;
   }
+  get suggestions() { return this.side ? sideSuggestions : suggestions; }
   async suggest(index: number) {
-    if (!this.canSuggest || !Number.isInteger(index) || !suggestions[index]) return;
-    this.draft = suggestions[index];
+    if (!this.canSuggest || !Number.isInteger(index) || !this.suggestions[index]) return;
+    this.draft = this.suggestions[index];
     this.changed();
-    if (index === 0 && !this.context) await this.attach();
+    if (!this.side && index === 0 && !this.context) await this.attach();
   }
   select(agent: AgentId) {
-    if (!this.available || this.pending || this.loading) return;
+    if (this.side || !this.available || this.pending || this.loading) return;
     this.agent = agent;
     this.error = '';
     this.changed();
@@ -179,7 +204,7 @@ export class ChatSession {
     this.changed();
   }
   async attach() {
-    if (!this.available || this.pending || this.loading || this.thread?.archived || this.browsing) return;
+    if (this.side || !this.available || this.pending || this.loading || this.thread?.archived || this.browsing) return;
     const version = ++this.attachVersion;
     const query = overviewQuery(this.scope, this.org());
     this.error = this.context = '';
@@ -210,9 +235,35 @@ export class ChatSession {
     this.detach();
   }
   newThread() {
-    if (!this.available || this.pending || this.loading) return;
+    if (this.side || !this.available || this.pending || this.loading) return;
     this.viewVersion++;
     this.showThread(null);
+  }
+  startSide(scope: string, row: Row) {
+    if (!this.available || this.scope !== scope || row.archived || !/^[0-9a-f]{64}$/.test(row.key) ||
+        (row.provider !== 'codex' && row.provider !== 'claude')) return 'Refresh the Map and select the thread again.';
+    if (this.side?.key === row.key) return '';
+    if (this.pending || this.loading || this.preparing) return 'Wait for Agent to finish before starting a side chat.';
+    if (this.side && (this.draft || this.side.messages.length)) return 'End the current side chat before starting another.';
+    const {agent, thread, draft, context, error, browsing} = this;
+    const previous = this.side?.previous ?? {agent, thread, draft, context, error, browsing};
+    this.side = {key:row.key, title:row.title || 'Untitled thread', updated:row.updated, source:null, messages:[], previous};
+    this.agent = row.provider === 'claude' ? 'opus' : 'codex';
+    this.thread = null;
+    this.browsing = false;
+    this.draft = this.context = this.error = '';
+    this.changed();
+    return '';
+  }
+  endSide() {
+    if (!this.side || this.pending) return;
+    Object.assign(this, this.side.previous);
+    this.side = null;
+    this.changed();
+  }
+  invalidateContext() {
+    if (this.side) this.side.previous.context = '';
+    if (this.context || this.preparing) this.detach();
   }
   closeHistory() {
     if (!this.browsing || this.loading) return;
@@ -222,7 +273,7 @@ export class ChatSession {
     this.changed();
   }
   private async readView(work: (current: () => boolean) => Promise<void>) {
-    if (!this.available || this.pending || this.loading) return;
+    if (this.side || !this.available || this.pending || this.loading) return;
     const version = ++this.viewVersion;
     const current = () => version === this.viewVersion;
     this.loading = true;
@@ -266,6 +317,18 @@ export class ChatSession {
     this.error = '';
     this.changed();
     try {
+      const side = this.side;
+      if (side) {
+        const result = await this.invoke<{source:string; answer:string}>('chat_side', {
+          scope, key:side.key, agent, model, text, request, source:side.source, recent:sideHistory(side.messages)
+        });
+        if (generation !== this.generation || this.side !== side) return;
+        side.source = result.source;
+        side.messages.push({role:'user', agent, text, at:Date.now(), context:false},
+          {role:'assistant', agent, text:result.answer, at:Date.now(), context:false});
+        this.draft = '';
+        return;
+      }
       const thread = await this.invoke<ChatThread>('chat_send', {scope, id, agent, model, text, context, request});
       if (generation !== this.generation) return;
       this.drafts.delete(id || '');

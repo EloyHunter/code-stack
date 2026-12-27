@@ -171,7 +171,11 @@ fn validated(keys: Vec<String>, limit: usize) -> Result<BTreeSet<String>, String
 
 type ActivityMap = BTreeMap<String, Observation>;
 
-fn read(local: &Local, scope: &str, keys: &BTreeSet<String>) -> Result<ActivityMap, String> {
+pub(super) fn read(
+    local: &Local,
+    scope: &str,
+    keys: &BTreeSet<String>,
+) -> Result<ActivityMap, String> {
     let mut reader = local.map_reader.lock().map_err(|_| UNAVAILABLE)?;
     let current = check_scope(local, scope)?;
     reader.select(scope);

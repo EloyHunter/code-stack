@@ -1,6 +1,6 @@
 {
   "productName": "Code Stack",
-  "version": "0.3.2",
+  "version": "0.3.7",
   "identifier": "local.codestack.dashboard",
   "build": {
     "frontendDist": "../dist"

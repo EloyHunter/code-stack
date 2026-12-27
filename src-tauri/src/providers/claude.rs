@@ -231,6 +231,7 @@ fn tasks(dir: &Path) -> Vec<Task> {
         .collect()
 }
 
+#[cfg(test)]
 pub(super) fn read_session(file: &Path) -> ReadResult<Thread> {
     Ok(read_record(file)?.0)
 }
@@ -485,6 +486,11 @@ pub(super) fn scan(home: &Path, expected: &str) -> ReadResult<Snapshot> {
 }
 
 pub(super) fn check_open(home: &Path, expected: &str, id: &str) -> ReadResult<()> {
+    checked_cli_id(home, expected, id).map(|_| ())
+}
+
+// The desktop identifier is not the session identifier accepted by the CLI.
+pub(super) fn checked_cli_id(home: &Path, expected: &str, id: &str) -> ReadResult<Option<String>> {
     destination("claude", id)?;
     let profile = Profile::load(home)?;
     profile.require(expected)?;
@@ -492,8 +498,9 @@ pub(super) fn check_open(home: &Path, expected: &str, id: &str) -> ReadResult<()
     if !local_metadata(&file).is_ok_and(|m| m.is_file()) {
         return Err(MISSING.into());
     }
-    if read_session(&file)?.archived {
+    let (thread, origin) = read_record(&file)?;
+    if thread.archived {
         return Err(ARCHIVED.into());
     }
-    Ok(())
+    Ok(origin.cli)
 }

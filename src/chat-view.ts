@@ -1,4 +1,4 @@
-import { agentName, suggestions } from './chat-model';
+import { agentName } from './chat-model';
 import type { AgentId, ChatSession, Message } from './chat-model';
 import { escapeHtml as esc, relativeAge } from './helpers.mjs';
 import { ic, symbol } from './icons';
@@ -13,6 +13,8 @@ export function iconButton(action: string, icon: string, label: string, disabled
 export function destination(chat: ChatSession) {
   if (!chat.available) return '';
   const name = agentName(chat.agent);
+  if (chat.side) return (chat.agent === 'opus' ? 'Claude' : 'Codex') +
+    ' receives your question, a fresh copy of the saved thread, its status and recent side chat. Uses your CLI account and quota.';
   const parts = ['your message'];
   if (chat.context) parts.push('the workspace overview');
   const history = !!chat.thread?.messages.length;
@@ -23,13 +25,15 @@ export function destination(chat: ChatSession) {
 }
 
 export function conversation(chat: ChatSession) {
-  if (!chat.thread && !chat.pending) {
+  if (!chat.thread && !chat.side?.messages.length && !chat.pending) {
+    const welcome = chat.side ?
+      '<h3>Ask about this thread</h3><p>Check progress without interrupting the original. This side chat stays out of your history.</p>' :
+      '<h3>What’s on your mind?</h3><p>Talk through a project, plan your next step, or attach an overview of your workspace.</p>';
     return '<div class="chat-welcome"><span class="chat-welcome-mark">' + ic('agent') + '</span>' +
-      '<h3>What’s on your mind?</h3><p>Talk through a project, plan your next step, or attach an overview of your workspace.</p>' +
-      '<div class="chat-suggestions">' + suggestions.map((s, i) =>
-        '<button data-chat="suggest" data-index="' + i + '"' + (i === 0 ? ' title="Fill this question and preview a workspace overview"' : '') + '>' + esc(s) + ic('insert') + '</button>').join('') + '</div></div>';
+      welcome + '<div class="chat-suggestions">' + chat.suggestions.map((s, i) =>
+        '<button data-chat="suggest" data-index="' + i + '"' + (i === 0 && !chat.side ? ' title="Fill this question and preview a workspace overview"' : '') + '>' + esc(s) + ic('insert') + '</button>').join('') + '</div></div>';
   }
-  return (chat.thread?.messages || []).map(message).join('') + (chat.pending ?
+  return (chat.side?.messages ?? chat.thread?.messages ?? []).map(message).join('') + (chat.pending ?
     message({role:'user', agent:chat.pending.agent, text:chat.pending.text, at:0, context:chat.pending.context}) +
     '<article class="chat-msg"><div class="chat-by">' + mark(chat.pending.agent) + agentName(chat.pending.agent) +
     '</div><p class="chat-thinking" role="status"><i></i>' + (chat.pending.stopping ? 'Stopping…' : 'Working on a reply…') + '</p></article>' : '');

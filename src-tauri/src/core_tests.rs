@@ -125,6 +125,40 @@ fn preferences_survive_rebuild_and_do_not_cross_scopes() {
 }
 
 #[test]
+fn thread_flags_persist_by_key_and_profile_independently_of_preferences_and_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("personal.sqlite");
+    let mut index = database(&dir.path().join("index")).unwrap();
+    let mut data = fixture("codex", "/missing", "Example");
+    data.threads[1].title = data.threads[0].title.clone();
+    replace(&mut index, "codex", "one", &data, false).unwrap();
+    let a = key(&["codex", "one", "thread", "a"]);
+    let b = key(&["codex", "one", "thread", "b"]);
+    assert!(has_thread(&index, &scopes(), &a).unwrap());
+    assert!(has_thread(&index, &scopes(), &b).unwrap());
+    assert!(!has_thread(&index, &[Some("other".into()), None], &a).unwrap());
+    assert!(!has_thread(&index, &scopes(), "missing").unwrap());
+
+    let scope = scope_key(&scopes());
+    let db = settings(&path).unwrap();
+    write_flag(&db, &scope, &a, Some("first")).unwrap();
+    write_flag(&db, &scope, &b, Some("")).unwrap();
+    write_flag(&db, &scope, &a, Some("Line 1\n<review>")).unwrap();
+    write_prefs(&db, &scope, "{}").unwrap();
+    drop(db);
+    replace(&mut index, "codex", "one", &data, true).unwrap();
+    let db = settings(&path).unwrap();
+    assert!(read_flags(&db, "other").unwrap().is_empty());
+    let flags = read_flags(&db, &scope).unwrap();
+    assert_eq!(flags[&a], "Line 1\n<review>");
+    assert_eq!(flags[&b], "");
+    write_flag(&db, &scope, &a, None).unwrap();
+    let flags = read_flags(&db, &scope).unwrap();
+    assert!(!flags.contains_key(&a));
+    assert_eq!(flags[&b], "");
+}
+
+#[test]
 fn organization_archive_and_native_lookup() {
     let dir = tempfile::tempdir().unwrap();
     let mut c = database(&dir.path().join("index")).unwrap();
@@ -653,6 +687,26 @@ fn map_fades_connected_conversations_and_respects_browse_visibility() {
     let view = map_page(&c, "today", now);
     assert_eq!(titles(&view), [today]);
     assert!(view.map.unwrap().links.is_empty());
+}
+
+#[test]
+fn codex_sidebar_links_refresh_without_a_rebuild_and_follow_map_visibility() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = database(&dir.path().join("index")).unwrap();
+    let (today, old) = ("2026-12-26 12:00:00", "2026-12-20 12:00:00");
+    let mut snap = activity(&c, &[today, old]);
+    replace(&mut c, "codex", "one", &snap, false).unwrap();
+    assert_eq!(titles(&map_page(&c, "today", today)), [today]);
+    snap.links.push(link(old, today, "sidebar"));
+    replace(&mut c, "codex", "one", &snap, false).unwrap();
+    let page = map_page(&c, "today", today);
+    assert_eq!(titles(&page), [today, old]);
+    let map = page.map.unwrap();
+    assert_eq!(map.links[0].kind, "sidebar");
+    assert_eq!(map.faded, [map.links[0].parent.clone()]);
+    snap.threads[1].archived = true;
+    replace(&mut c, "codex", "one", &snap, false).unwrap();
+    assert!(map_page(&c, "today", today).map.unwrap().links.is_empty());
 }
 
 #[test]

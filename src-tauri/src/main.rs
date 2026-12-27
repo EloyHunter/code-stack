@@ -40,6 +40,7 @@ struct Local {
 #[derive(Serialize)]
 struct Saved {
     prefs: String,
+    flags: std::collections::BTreeMap<String, String>,
     quick: bool,
     scope: String,
     #[serde(rename = "chatAvailable")]
@@ -257,11 +258,13 @@ async fn load_state(state: State<'_, Backend>) -> Result<Saved, String> {
             let identities = scopes();
             let scope = store::scope_key(&identities);
             let prefs = store::read_prefs(&conn, &scope).map_err(db_error)?;
+            let flags = store::read_flags(&conn, &scope).map_err(db_error)?;
             if identities == scopes() {
                 local.chat_runs.observe_scope(&scope);
                 let watch_scope_interrupted = activity::observe_scope(&local, &identities);
                 return Ok(Saved {
                     prefs,
+                    flags,
                     quick: local.quick,
                     scope,
                     chat_available: chat::available(&identities),
@@ -287,6 +290,35 @@ async fn save_state(state: State<'_, Backend>, scope: String, prefs: String) -> 
         }
         let conn = store::settings(&local.prefs).map_err(db_error)?;
         store::write_prefs(&conn, &scope, &prefs).map_err(db_error)
+    })
+    .await
+}
+#[tauri::command]
+async fn set_thread_flag(
+    state: State<'_, Backend>,
+    scope: String,
+    key: String,
+    comment: Option<String>,
+) -> Result<(), String> {
+    let local = state.0.clone();
+    background(move || {
+        if comment
+            .as_ref()
+            .is_some_and(|s| s.encode_utf16().count() > 1000)
+        {
+            return Err("Keep the comment within 1,000 characters.".into());
+        }
+        let current = scopes();
+        if scope != store::scope_key(&current) {
+            return Err("The active profile changed. Reload settings.".into());
+        }
+        let access = cache::Access::acquire(&local.index, false)?;
+        let index = access.open()?;
+        if !store::has_thread(&index, &current, &key).map_err(db_error)? {
+            return Err("This conversation is unavailable in the active profile.".into());
+        }
+        let conn = store::settings(&local.prefs).map_err(db_error)?;
+        store::write_flag(&conn, &scope, &key, comment.as_deref()).map_err(db_error)
     })
     .await
 }
@@ -446,6 +478,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             load_state,
             save_state,
+            set_thread_flag,
             dashboard,
             refresh,
             clear_cache,
@@ -458,6 +491,7 @@ fn main() {
             chat::chat_get,
             chat::chat_archive,
             chat::chat_send,
+            chat::side::chat_side,
             chat::chat_cancel
         ])
         .build(tauri::generate_context!())

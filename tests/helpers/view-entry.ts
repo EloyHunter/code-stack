@@ -5,4 +5,4 @@ export { message, conversation, historyView, destination } from '../../src/chat-
 export { sortOptions } from '../../src/render';
 export { mapModel, mapLayout, mapView, mapDetails, connections, circleRadius } from '../../src/map';
 export { rangeSwitch, isMap, chips, toolbar } from '../../src/render';
-export { watchStrip } from '../../src/map-activity';
+export { watchStrip, threadIndicators, updateThreadActivity } from '../../src/map-activity';

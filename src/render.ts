@@ -1,7 +1,7 @@
 import { escapeHtml as esc, highlight, relativeAge } from './helpers.mjs';
 import { ic, logo, symbol, tile } from './icons';
 import { daysName, modeNames, providerName } from './model';
-import type { BrowseLayout, MapRange, Mode, Page, Prefs, Project, Row, Rule } from './model';
+import type { BrowseLayout, MapRange, Mode, Page, Prefs, Project, Row, Rule, ThreadFlags } from './model';
 
 export const attr = (label: string) => ' aria-label="' + esc(label) + '" title="' + esc(label) + '"';
 export const action = (name: string, key = '') => ' data-action="' + esc(name) + '" data-key="' + esc(key) + '"';
@@ -38,10 +38,12 @@ export function layoutSwitch(layout: BrowseLayout) {
   const button = (value: BrowseLayout, icon: string, label: string, hint: string) =>
     '<button type="button"' + action('layout', value) + ' aria-pressed="' + (layout === value) +
     '" aria-controls="rows" title="' + hint + '">' + ic(icon) + label + '</button>';
+  const legend = layout === 'threads' ? '<span class="read-legend" title="A dashed outline indicates an estimate. Blank means no read status.">' +
+    '<i class="thread-read" data-read="unread"></i>Unread<i class="thread-read" data-read="seen"></i>Seen</span>' : '';
   return '<span class="layout-switch" role="group" aria-label="Browse layout">' +
     button('projects', 'folder', 'Projects', 'Group threads by project') +
     button('threads', 'list', 'Threads', 'Show all threads in one list') +
-    button('map', 'map', 'Map', 'Show recent activity and connections') + '</span>';
+    button('map', 'map', 'Map', 'Show recent activity and connections') + '</span>' + legend;
 }
 export const rangeNames: Record<MapRange,string> = {today:'Today', yesterday:'Yesterday', '3days':'3 days', week:'Week', month:'Month'};
 export function rangeSwitch(range: MapRange) {
@@ -67,8 +69,16 @@ export function chips(r: Rule, page: Page) {
     r.section?chip('section',r.section,'list'):'',r.tag?chip('tag',r.tag,'bookmark'):'',r.byApp?chip('byApp','By app','layers'):'',r.provider!=='all'?chip('provider',providerName(r.provider),'boltbox'):''].join('') +
     (hasFilter(r)?'<button class="text"'+action('reset')+'>Clear filters</button>':'');
 }
-export function thread(t: Row, style: 'quick'|'flat'|'nested', query: string, active: boolean, index = 0) {
-  const quick = style==='quick', flat = style==='flat';
+export function flagButton(row: Row, comment: string | undefined, style: 'row' | 'map') {
+  const flagged = comment !== undefined;
+  if (!flagged && style === 'row') return '';
+  const label = (flagged ? 'Edit flag for ' : 'Add flag to ') + (row.title || 'Untitled thread');
+  return '<button class="flag-button ' + style + '-flag' + (flagged ? ' flagged' : '') + '"' +
+    action('edit-flag',row.key) + ' aria-label="' + esc(label) + '" aria-haspopup="dialog"' +
+    (flagged ? ' data-flag-comment="' + esc(comment) + '"' : ' title="Add flag"') + '>' + ic('flag') + '</button>';
+}
+export function thread(t: Row, style: 'quick'|'flat'|'threads'|'nested', query: string, active: boolean, index = 0, flags: ThreadFlags = {}) {
+  const quick = style==='quick', flat = style==='flat' || style==='threads';
   const detail = quick || (flat && !!query.trim());
   const label = t.title || 'Untitled thread', name = providerName(t.provider);
   const tip = [label, t.project, name, t.branch, t.path, t.reason, flat && relativeAge(t.updated)].filter(Boolean).join(' · ');
@@ -79,20 +89,22 @@ export function thread(t: Row, style: 'quick'|'flat'|'nested', query: string, ac
   const app = flat ? '<span class="source-glyph" title="'+esc(name)+'">'+symbol(t.provider)+'</span>' :
     '<span class="appName">'+symbol(t.provider)+name+'</span>';
   const time = '<span class="time">'+relativeAge(t.updated, undefined, flat)+'</span>';
+  const summary = style==='threads' ?
+    '<span class="thread-read" aria-hidden="true"></span>'+words+'<span class="thread-state" aria-hidden="true"></span>' : words;
   const content = quick ? tile(t.projectKey)+words+'<span class="spacer"></span>'+app+ic('enter','enter') :
-    flat ? words+app+time : '<span class="line">'+ic('bubble','bubble')+words+'</span>'+app+time+ic('arrow','arrow');
+    flat ? summary+app+time : '<span class="line">'+ic('bubble','bubble')+words+'</span>'+app+time+ic('arrow','arrow');
   const option = quick?' role="option" id="quick-row-'+index+'" tabindex="-1" aria-selected="'+active+'"':'';
   const classes = quick?'qrow':flat?'thread flat':'thread grid nested';
   const btn = '<button class="'+classes+(active?' active':'')+'"'+option+action('open',t.key)+attr(tip)+'>'+content+'</button>';
-  return quick?btn:'<div class="row-shell">'+btn+'<button class="square row-action"'+action('thread-options',t.key)+attr('Options for '+label)+'>···</button></div>';
+  return quick?btn:'<div class="row-shell">'+btn+flagButton(t,flags[t.key],'row')+'<button class="square row-action"'+action('thread-options',t.key)+attr('Options for '+label)+'>···</button></div>';
 }
-export function project(p: Project, open: boolean, active: string, all: boolean) {
+export function project(p: Project, open: boolean, active: string, all: boolean, flags: ThreadFlags = {}) {
   const path = p.path ? '<span class="project-path ell" title="'+esc(p.path)+'">'+esc(p.path.split(/[\\/]/).filter(Boolean).slice(-2).join('/'))+'</span>' : '';
   const title = '<span class="projectTitle">'+ic(open?'down':'right','chev')+tile(p.key)+'<span class="ell">'+esc(p.name)+'</span><span class="count">'+count(p.count,'thread')+'</span>'+path+'</span>';
   const meta = '<span class="appName">'+p.apps.map(symbol).join('')+'</span><span class="time">'+(p.updated?relativeAge(p.updated):'')+'</span>';
   const pin = '<button class="square pin '+(p.pinned?'saved':'')+'"'+action('pin-project',p.key)+attr('Pin options for '+p.name)+' aria-pressed="'+p.pinned+'">'+ic('pin')+'</button>';
   const options = '<button class="square row-action"'+action('project-options',p.key)+attr('Options for '+p.name)+'>···</button>';
-  const children = open ? p.threads.map(t=>thread(t,'nested','',active===t.key)).join('') +
+  const children = open ? p.threads.map(t=>thread(t,'nested','',active===t.key,0,flags)).join('') +
     (!p.count?'<p class="group-note">No threads in this view</p>':'')+
     (p.count>p.threads.length?'<button class="nested more"'+action('more',p.key)+'>'+(all?'Show more threads':'Show all '+count(p.count,'thread'))+ic('down')+'</button>':'') : '';
   return '<section class="group '+(open?'unfold':'')+'"><div class="project"><button class="projectLink grid"'+action('expand',p.key)+attr([p.name,p.apps.map(providerName).join(' + '),p.path].filter(Boolean).join(' · '))+' aria-expanded="'+open+'">'+title+meta+'</button><span class="project-actions">'+options+pin+'</span></div>'+children+'</section>';

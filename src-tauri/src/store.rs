@@ -113,7 +113,10 @@ pub fn database(path: &Path) -> DbResult<Connection> {
 pub fn settings(path: &Path) -> DbResult<Connection> {
     let c = connect(path)?;
     c.execute_batch(
-        "CREATE TABLE IF NOT EXISTS prefs(scope TEXT PRIMARY KEY, data TEXT NOT NULL);",
+        "CREATE TABLE IF NOT EXISTS prefs(scope TEXT PRIMARY KEY, data TEXT NOT NULL);
+         CREATE TABLE IF NOT EXISTS thread_flags(
+            scope TEXT NOT NULL, k TEXT NOT NULL, comment TEXT NOT NULL,
+            PRIMARY KEY(scope,k)) WITHOUT ROWID;",
     )?;
     Ok(c)
 }
@@ -132,6 +135,40 @@ pub fn write_prefs(c: &Connection, scope: &str, data: &str) -> DbResult<()> {
         params![scope, data],
     )?;
     Ok(())
+}
+
+// Store each flag separately so ordinary preference writes and index rebuilds
+// cannot overwrite comments. An empty string is a flag without a comment.
+pub fn read_flags(c: &Connection, scope: &str) -> DbResult<BTreeMap<String, String>> {
+    let mut stmt = c.prepare("SELECT k,comment FROM thread_flags WHERE scope=?1")?;
+    let rows = stmt.query_map([scope], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    rows.collect()
+}
+
+pub fn write_flag(c: &Connection, scope: &str, key: &str, comment: Option<&str>) -> DbResult<()> {
+    if let Some(text) = comment {
+        c.execute(
+            "INSERT INTO thread_flags(scope,k,comment) VALUES (?1,?2,?3)
+             ON CONFLICT(scope,k) DO UPDATE SET comment=excluded.comment",
+            params![scope, key, text],
+        )?;
+    } else {
+        c.execute(
+            "DELETE FROM thread_flags WHERE scope=?1 AND k=?2",
+            params![scope, key],
+        )?;
+    }
+    Ok(())
+}
+
+pub fn has_thread(c: &Connection, scopes: &Scopes, key: &str) -> DbResult<bool> {
+    // Unlike opening a conversation, local organization also works in Archive.
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM threads t JOIN projects p ON p.k=t.p WHERE t.k=?1
+         AND ((p.provider='codex' AND p.scope=?2) OR (p.provider='claude' AND p.scope=?3)))",
+        params![key, scopes[0], scopes[1]],
+        |r| r.get(0),
+    )
 }
 
 fn verified_root(s: &str) -> Option<String> {

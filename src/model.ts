@@ -6,6 +6,8 @@ export type Mode = 'browse' | 'recent' | 'pinned' | 'archive' | 'hidden';
 export type Sort = 'relevance' | 'activity' | 'name';
 export type BrowseLayout = 'projects' | 'threads' | 'map';
 export type MapRange = 'today' | 'yesterday' | '3days' | 'week' | 'month';
+/** A present key with an empty comment is still flagged. */
+export type ThreadFlags = Record<string, string>;
 export interface Rule {
   mode: Mode; provider: Provider; text: string; days: number; project: string;
   section: string; tag: string; sort: Sort; byApp: boolean;

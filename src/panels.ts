@@ -9,16 +9,19 @@ const dialog = element<HTMLDialogElement>('dialog');
 const menu = element('menu');
 const fields = element('fields');
 export interface Item { name: string; key?: string; value?: string; selected?: boolean; icon?: string }
-let confirm: ((data: FormData)=>void)|undefined;
-let onReturn: HTMLElement|null = null;
+type Owner = HTMLElement | SVGElement;
+type Confirm = (data: FormData) => void | false;
+let confirm: Confirm|undefined;
+let onReturn: Owner|null = null;
 function focusBack() {
   const owner = onReturn;
   if (!owner) return;
   if (owner.isConnected) owner.focus({preventScroll:true});
   else {
-    const nodes = Array.from(document.querySelectorAll<HTMLElement>('[data-action]'));
-    const replacement = nodes.find(el => el.dataset.action===owner.dataset.action && el.dataset.key===owner.dataset.key && !!el.offsetWidth);
-    (replacement || element('query')).focus({preventScroll:true});
+    const nodes = Array.from(document.querySelectorAll<Owner>('button[data-action],.map-node'))
+      .filter(el => el.dataset.key===owner.dataset.key && (el instanceof SVGElement || !!el.offsetWidth));
+    const replacement = nodes.find(el => el.dataset.action===owner.dataset.action);
+    (replacement || nodes.find(el=>el.matches('.thread,.map-node')) || element('query')).focus({preventScroll:true});
   }
 }
 export function dismissMenu(restore=false) {
@@ -26,31 +29,35 @@ export function dismissMenu(restore=false) {
   menu.hidden=true;
   if (restore) focusBack();
 }
-export function showMenu(owner: HTMLElement, items: Item[]) {
+export function showMenu(owner: Owner, items: Item[], point?: MouseEvent) {
   onReturn=owner;
   menu.innerHTML=items.map(item=>item.key ? '<button'+action(item.key,item.value||'')+'>'+
     (item.icon?ic(item.icon):'')+'<span>'+esc(item.name)+'</span>'+(item.selected?ic('check','check'):'')+'</button>':
     '<div class="sidelabel">'+esc(item.name)+'</div>').join('');
   menu.hidden=false;
   const rect=owner.getBoundingClientRect();
-  menu.style.left=Math.max(6, Math.min(rect.right-menu.offsetWidth, innerWidth-menu.offsetWidth-6))+'px';
-  menu.style.top=Math.max(6, Math.min(innerHeight-menu.offsetHeight-6, rect.bottom+menu.offsetHeight+6>innerHeight?rect.top-menu.offsetHeight-5:rect.bottom+5))+'px';
+  const x=point ? point.clientX : rect.right-menu.offsetWidth;
+  const y=point?.clientY ?? rect.bottom;
+  const top=y+menu.offsetHeight+6>innerHeight ? (point?.clientY ?? rect.top)-menu.offsetHeight-5 : y+5;
+  menu.style.left=Math.max(6, Math.min(x, innerWidth-menu.offsetWidth-6))+'px';
+  menu.style.top=Math.max(6, Math.min(innerHeight-menu.offsetHeight-6,top))+'px';
   menu.querySelector('button')?.focus({preventScroll:true});
 }
 export function closePanels() {
   dismissMenu();
   if (dialog.open) dialog.close();
 }
-export function showForm(title: string, html: string, submit: string, callback: (data: FormData)=>void) {
+export function showForm(title: string, html: string, submit: string, callback: Confirm) {
   if (dialog.open) dialog.close();
   if (menu.hidden && !(document.activeElement instanceof HTMLButtonElement && menu.contains(document.activeElement))) {
-    onReturn=document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    onReturn=document.activeElement instanceof HTMLElement || document.activeElement instanceof SVGElement ? document.activeElement : null;
   }
   dismissMenu();
   confirm=callback;
   element('dialog-title').textContent=title;
   fields.innerHTML=html;
   const button=element<HTMLButtonElement>('submit');
+  button.disabled=false;
   button.textContent=submit;
   const cancel=dialog.querySelector<HTMLButtonElement>('[data-action="cancel"]')!;
   cancel.hidden=!submit;
@@ -62,10 +69,48 @@ export function showForm(title: string, html: string, submit: string, callback: 
 element<HTMLFormElement>('form').onsubmit=e=>{
   e.preventDefault();
   const data=new FormData(element<HTMLFormElement>('form'));
-  dialog.close();
-  confirm?.(data);
+  if (confirm?.(data)!==false) dialog.close();
 };
-dialog.onclose=()=>{ if (!dialog.open) focusBack(); };
+dialog.onclose=()=>{
+  if (dialog.open) return;
+  fields.replaceChildren();
+  confirm=undefined;
+  focusBack();
+};
+export function flagPanel(row: Row, comment: string | undefined, save: (next: string | null) => Promise<void>) {
+  const editing = comment !== undefined;
+  const html = '<p class="flag-subject">' + ic('flag') + '<span>' + esc(row.title || 'Untitled thread') + '</span></p>' +
+    '<label>Comment <span>(optional)</span><textarea name="comment" maxlength="1000" rows="4" placeholder="What do you want to remember?">' +
+    esc(comment) + '</textarea></label>' +
+    (editing ? '<button type="button" id="remove-flag">' + ic('trash') + 'Remove flag</button>' : '') +
+    '<p role="alert" id="flag-error"></p>';
+  showForm(editing ? 'Edit flag' : 'Add flag',html,editing ? 'Save changes' : 'Add flag',data=>{
+    void commit(valueOf(data,'comment'));
+    return false;
+  });
+  const input=fields.querySelector('textarea')!;
+  const remove=fields.querySelector<HTMLButtonElement>('#remove-flag');
+  const submit=element<HTMLButtonElement>('submit');
+  if (remove) remove.onclick=()=>void commit(null);
+  async function commit(next: string | null) {
+    if (input.readOnly) return;
+    input.readOnly=true;
+    submit.disabled=true;
+    if (remove) remove.disabled=true;
+    try {
+      await save(next);
+      if (input.isConnected) dialog.close();
+    } catch {
+      if (!input.isConnected) return;
+      element('flag-error').textContent='Couldn’t save the flag. Check your profile and try again.';
+      input.readOnly=false;
+      if (remove) remove.disabled=false;
+      input.focus();
+    } finally {
+      if (input.isConnected) submit.disabled=false;
+    }
+  }
+}
 export function menuKeys(e: KeyboardEvent) {
   if (menu.hidden) return false;
   const buttons=Array.from(menu.querySelectorAll('button'));

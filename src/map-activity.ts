@@ -1,5 +1,6 @@
 import { escapeHtml as esc } from './helpers.mjs';
-import type { Page } from './model';
+import { ic } from './icons';
+import type { Page, ThreadFlags } from './model';
 import { action } from './render';
 
 export interface Activity {
@@ -10,7 +11,7 @@ export interface Activity {
   unreadInferred?: boolean;
 }
 export interface Watch { key: string; title: string }
-export interface ActivityView { activity?: Record<string, Activity>; watches?: Watch[]; now?: number }
+export interface ActivityView { activity?: Record<string, Activity>; watches?: Watch[]; now?: number; flags?: ThreadFlags }
 export const finishWindow = 600_000;
 
 export function activityKeys(page: Page, watches: Watch[]) {
@@ -23,17 +24,49 @@ export function activityKeys(page: Page, watches: Watch[]) {
   return [...new Set(keys.filter(key => /^[a-f0-9]{64}$/.test(key)))].slice(0,1024);
 }
 
-export function activityLabel(item?: Activity) {
-  const names = { working:'Working', finished:'Finished', stopped:'Stopped', waiting:'Waiting', unknown:'Status unavailable' };
+const names = { working:'Working', finished:'Finished', stopped:'Stopped', waiting:'Waiting', unknown:'Status unavailable' };
+function stateLabel(item?: Activity) {
   const state = item ? names[item.state] : names.unknown;
   const estimate = item?.inferred && item.state !== 'unknown' ? ' (estimated)' : '';
-  return state + estimate + (item?.unread ? item.unreadInferred ? ' · Possibly unread' : ' · Unread' : '');
+  return state + estimate;
+}
+
+export function activityLabel(item?: Activity) {
+  return stateLabel(item) + (item?.unread ? item.unreadInferred ? ' · Possibly unread' : ' · Unread' : '');
+}
+
+function recentFinish(item: Activity, now: number) {
+  const age = item.finishedAt === null ? Infinity : now - item.finishedAt;
+  return item.state === 'finished' && !item.inferred && age >= 0 && age < finishWindow;
+}
+
+export function threadIndicators(item: Activity | undefined, now: number) {
+  const read = item?.unread == null ? '' : item.unread ? 'unread' : 'seen';
+  const receipt = !read ? 'Read status unavailable' : item?.unreadInferred ? 'Possibly ' + read : read === 'seen' ? 'Seen' : 'Unread';
+  const state = !item || item.state === 'unknown' || (item.state === 'finished' && !recentFinish(item,now)) ? '' : item.state;
+  const icon = state === 'working' ? '<i></i>' : state ? ic({finished:'check',waiting:'clock',stopped:'stop'}[state]) : '';
+  const badge = state ? icon + '<span>' + (state === 'working' && item?.inferred ? 'Likely busy' : names[state]) + '</span>' : '';
+  return {read, receipt, state, badge, status:stateLabel(item)};
+}
+
+/** Change only the two markers. Keep the open button, focus and destination intact. */
+export function updateThreadActivity(row: HTMLButtonElement, item: Activity | undefined, now: number) {
+  const {read, receipt, state, badge, status} = threadIndicators(item,now);
+  const dot = row.querySelector<HTMLElement>('.thread-read')!;
+  const signal = row.querySelector<HTMLElement>('.thread-state')!;
+  if (dot.title === receipt && signal.title === status && signal.dataset.state === state) return;
+  dot.dataset.read = read;
+  dot.classList.toggle('estimated',!!item?.unreadInferred);
+  dot.title = receipt;
+  signal.dataset.state = state;
+  signal.title = status;
+  signal.innerHTML = badge;
+  row.setAttribute('aria-label',row.title + ' · ' + status + ' · ' + receipt);
 }
 
 export function marks(item: Activity | undefined, r: number, now: number) {
   if (!item) return '';
-  const age = item.finishedAt === null ? Infinity : now - item.finishedAt;
-  const finish = item.state === 'finished' && !item.inferred && age >= 0 && age < finishWindow;
+  const finish = recentFinish(item,now);
   const ring = item.state === 'working' ? '<circle class="map-working" r="' + (r+6) + '"/>' : '';
   const check = finish ? '<g class="map-finish"><circle r="5" cx="' + r + '" cy="' + (-r) + '"/><path transform="translate(' + r + ' ' + (-r) + ')" d="m-2.6 0 1.7 1.7 3.5-3.6"/></g>' : '';
   const unread = item.unread ? '<circle class="map-unread" cx="' + (-r) + '" cy="' + (-r) + '" r="3.5"/>' : '';
@@ -84,7 +117,8 @@ export function updateActivity(container: HTMLElement, options: ActivityView) {
 
 /** Pointer placement uses event coordinates. Keyboard placement reads the focused circle once. */
 export function mapTooltips(container: HTMLElement) {
-  let owner: SVGElement | null = null;
+  type Owner = SVGElement | HTMLButtonElement;
+  let owner: Owner | null = null;
   const tip = () => container.querySelector<HTMLElement>('[role="tooltip"]');
   function hide() {
     const box = tip();
@@ -95,10 +129,18 @@ export function mapTooltips(container: HTMLElement) {
   function sync() {
     if (!owner?.isConnected) { hide(); return; }
     const box = tip();
-    if (box) box.textContent = owner.dataset.mapTitle + '\n' + owner.dataset.mapContext + '\n' + owner.dataset.mapStatus;
+    if (!box) return;
+    const {mapTitle, mapContext, mapStatus, flagComment} = owner.dataset;
+    box.textContent = [mapTitle,mapContext,mapStatus].filter(Boolean).join('\n');
+    if (flagComment !== undefined) {
+      const flag = document.createElement('div');
+      flag.className = mapTitle ? 'tip-flag with-details' : 'tip-flag';
+      flag.innerHTML = ic('flag') + '<span>' + esc(flagComment || 'Flagged') + '</span>';
+      box.prepend(flag);
+    }
   }
-  const nodeAt = (target: EventTarget | null) => target instanceof Element ? target.closest<SVGElement>('.map-node') : null;
-  function show(node: SVGElement, x: number, y: number) {
+  const nodeAt = (target: EventTarget | null) => target instanceof Element ? target.closest<Owner>('.map-node,.flag-button.flagged') : null;
+  function show(node: Owner, x: number, y: number) {
     hide();
     const box = tip();
     if (!box) return;
@@ -112,7 +154,7 @@ export function mapTooltips(container: HTMLElement) {
   }
   container.addEventListener('pointerover',e => {
     const node = nodeAt(e.target);
-    if (node && node !== owner) show(node,e.clientX,e.clientY);
+    if (node && node !== owner && !document.querySelector('dialog[open],#menu:not([hidden])')) show(node,e.clientX,e.clientY);
   });
   container.addEventListener('pointerout',e => {
     if (owner && nodeAt(e.relatedTarget) !== owner) hide();

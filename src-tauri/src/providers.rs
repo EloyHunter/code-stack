@@ -54,7 +54,7 @@ pub struct Thread {
 pub struct Link {
     pub parent: String,
     pub child: String,
-    /// "started", "forked" or "side" for a side chat.
+    /// "started", "forked", "side" (Claude) or "sidebar" (Codex).
     pub kind: &'static str,
 }
 
@@ -338,7 +338,14 @@ pub fn watch_paths(provider: &str, expected: &str) -> Vec<WatchPath> {
                 if codex::scope(&home)? != expected {
                     return Err(CHANGED.into());
                 }
-                Ok(files(CODEX_SCOPE_FILES.iter().map(|name| home.join(name))))
+                // History can finish projecting a new chat after the state DB changes.
+                // It's optional and doesn't participate in identifying the profile.
+                Ok(files(
+                    CODEX_SCOPE_FILES
+                        .into_iter()
+                        .chain([codex::HISTORY_DB, "thread_history_1.sqlite-wal"])
+                        .map(|name| home.join(name)),
+                ))
             }
             "claude" => {
                 let home = claude_home()?;
@@ -380,6 +387,22 @@ fn destination(provider: &str, id: &str) -> ReadResult<String> {
         }
         _ => Err(MISSING.into()),
     }
+}
+
+/// Resolve only a verified local conversation. Never dispatch a deep link or
+/// fall back to a name, a related session or the most recently active thread.
+pub(crate) fn fork_source(provider: &str, expected: &str, id: &str) -> ReadResult<uuid::Uuid> {
+    destination(provider, id)?;
+    let source = match provider {
+        "codex" => {
+            codex::check_open(&codex_home()?, expected, id)?;
+            id.to_owned()
+        }
+        "claude" => claude::checked_cli_id(&claude_home()?, expected, id)?
+            .ok_or("Claude has no saved session for this conversation.")?,
+        _ => return Err(SCOPE.into()),
+    };
+    uuid::Uuid::parse_str(&source).map_err(|_| INVALID.into())
 }
 
 /// Returns a note for the user when the installed app version is untested.

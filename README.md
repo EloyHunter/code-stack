@@ -2,7 +2,15 @@
 
 Find a Claude Code or Codex conversation by project, branch or title and open it in the original desktop app. Code Stack keeps a local index so you can search across both apps without uploading your conversation history.
 
-**Version 0.3.2** adds activity indicators and a watch list to the Map. Hover over a circle to see the thread title, or watch a thread to follow its progress while you work elsewhere.
+**New in 0.3.7** · The Map connects Codex sidebar chats to the conversation that created them. Here, the flagged orchestrator has 16 sidebar chats. Select it to highlight them, or choose **Created by** to go up one level.
+
+[![A selected orchestrator in Code Stack with 16 connected sidebar chats and a list of their titles](docs/screenshots/map.png)](docs/screenshots/map.png)
+
+| Projects | Threads | Flags |
+| --- | --- | --- |
+| [![Two expanded projects with Codex and Claude conversations](docs/screenshots/projects.png)](docs/screenshots/projects.png) | [![Recent conversations with unread dots, flags and activity indicators](docs/screenshots/threads.png)](docs/screenshots/threads.png) | [![Editing a flag with the comment “Track the release checklist”](docs/screenshots/flag.png)](docs/screenshots/flag.png) |
+
+*The screenshots use fictional conversations. Select an image to see it at full size.*
 
 The desktop app uses Tauri 2, Rust, TypeScript and SQLite. The build instructions below cover Apple silicon Macs. Windows native opening is disabled and Windows agent execution awaits verification. Optional [agent chat](#discuss-with-codex-or-opus) sends messages to the provider you choose.
 
@@ -25,17 +33,33 @@ The gate ad hoc signs the application and disk image for local use. Open `src-ta
 
 ## Find a conversation
 
-In **All projects**, use **Projects**, **Threads** or **Map** above the list. **Projects** groups conversations into expandable rows. **Threads** shows one list across projects. Switching preserves filters and sorting. Code Stack remembers the layout for your current profiles. Search always shows matching threads, and clearing the query restores the chosen layout.
+In **All projects**, switch between **Projects**, **Threads** and **Map**. The app keeps your filters and sort order and remembers your layout for the current profiles. Search shows matching threads. Clear the query to return to your layout.
 
-In **Threads**, the title comes first, followed by the project, a small app icon and the time since the last update. Filtering to one app hides its repeated icon. Hover for the full destination or choose **Thread details** from the row menu. Search results also show the branch when available. For tighter spacing, choose **Appearance → Compact rows**.
+**Projects** groups conversations into expandable rows. **Threads** lists them across projects, with the project, app and latest update beside each title. Filtering to one app hides its repeated icon. Hover over a title for the full destination or choose **Thread details** from the row menu. Search results also show the branch when available. For tighter spacing, choose **Appearance → Compact rows**.
 
-**Map**, added in 0.3.0, shows one circle per active conversation, colored and grouped by project. Choose **Today**, **Yesterday**, **3 days**, **Week** or **Month**. These are local calendar days, and Month covers 30 days including today. Lines connect conversations when an app records that one started or forked from another. More lines make a circle larger, and connected conversations outside the range appear faded. Small circles beside a conversation are its Claude side chats and scheduled tasks. All runs of one scheduled task in the range share one small circle with their number, attached to the conversation the task reports to. If that conversation is not visible, its runs and side chats appear as ordinary circles. Select a circle for its connections and an **Open** button, or a scheduled task for its runs. With the keyboard, use the arrow keys, Home and End to move, Return to open (or to select a scheduled task) and Escape to clear the selection. The app filter, hidden projects and other filters apply (side chats and scheduled runs follow the conversation they belong to), except **Last activity**, which the range replaces. A large map shows the 300 most recent conversations and says so.
+In **Threads**, a blue dot and heavier title mean unread. A hollow circle means seen. A dashed outline marks an estimate, and the space stays blank when read status is unavailable. Hover over a marker for details. A rotating ring means working, a clock means waiting, a square means stopped and a green check marks a confirmed finish for ten minutes. Narrow panes use icons alone.
 
-In **0.3.2**, hover or focus a circle to see its full title and activity. A dashed ring indicates work in progress. A check stays for ten minutes after a confirmed finish. The blue unread dot follows read status independently. A scheduled task shows activity for its latest listed run. Select **Watch** in the details of a conversation or an individual run to keep its full title and state at the bottom of the Map across ranges and filters. Code Stack can notify you when a watched turn finishes while you’re in another view or app. Watches apply to this session, up to 24 conversations, and clear when you change profiles or clear the cache.
+### Follow conversations on the Map
+
+**Map** groups conversations by project and color. Choose **Today**, **Yesterday**, **3 days**, **Week** or **Month**. These are local calendar days, and Month covers 30 days including today. The range replaces **Last activity**. Other filters still apply. Large maps show the 300 most recent conversations and indicate when more are available.
+
+- **Connections.** Lines show recorded starts, forks and sidebar relationships. More connections make a circle larger. Connected conversations outside the range appear faded. Select a circle to see its connections and the **Open** button. Use the arrow keys, Home and End to move, Return to open and Escape to clear the selection.
+- **Codex sidebar chats.** A number in an orchestrator counts its visible sidebar chats. Select the orchestrator to highlight them and browse the list, or choose **Created by** on a child to go back. A chat that coordinates others stays full-sized even when another conversation created it. Chats in a different project keep their project and filters. Code Stack checks the first turn and a matching completed creation event in local Codex history. Missing or ambiguous records leave the chat unlinked.
+- **Claude side chats and scheduled tasks.** These follow their parent conversation and appear as small circles beside it. Runs of a scheduled task share one numbered circle. Select it or press Return to see the runs. When the parent is unavailable, runs and side chats appear as ordinary circles.
+
+### Flag a conversation
+
+Right-click a circle in **Map** or a row in **Threads** and choose **Add flag…**. Save with or without a comment. Hover over the red flag to preview your comment, or click it to read, edit or remove it. You can also use the flag button in Map details or the **···** menu in Threads. For a scheduled task, choose an individual run. Flags stay on this computer with the current profiles across restarts and index rebuilds. Comments stay out of provider apps and agent chats.
+
+### Watch activity
+
+Hover or focus a circle to see its full title and activity. A dashed ring indicates work in progress. A check stays for ten minutes after a confirmed finish. The blue unread dot follows read status independently. A scheduled task shows activity for its latest listed run. Select **Watch** in the details of a conversation or an individual run to keep its full title and state at the bottom of the Map across ranges and filters. Code Stack can notify you when a watched turn finishes while you’re in another view or app. Watches apply to this session, up to 24 conversations, and clear when you change profiles or clear the cache.
 
 Activity uses local metadata. Codex reports lifecycle event types and may provide a scoped read receipt. Incomplete, compressed or stale records can leave status unavailable. Claude activity uses paired session markers. Code Stack must observe the completed-turn counter advance to confirm a finish. The last focus time can suggest an unread result, shown as **Possibly unread**. Hovering or focusing a circle leaves the provider’s read state untouched. While Code Stack is open in the background, a watched finish can trigger a generic notification on macOS or request attention on Windows. Select a watched title when its circle or scheduled task is visible to find it on the Map.
 
 Each refresh records the local day of a conversation’s latest activity. A conversation continued today therefore stays in Yesterday if Code Stack indexed it yesterday. This history starts with 0.3.0. **Rebuild index** keeps it and **Clear cache** removes it.
+
+### Browse and search
 
 **Last activity** orders individual threads by their latest update. In **Projects**, it orders projects by their newest visible matching conversation, with empty projects last. Pins remain visible in Browse and can be selected using the Pinned filter.
 
@@ -60,6 +84,10 @@ Native opening on macOS requires the `ChatGPT.app` or `Claude.app` bundle in App
 
 ## Discuss with Codex or Opus
 
+In **Map**, select a circle and choose **Start new chat**. For a scheduled task, choose **Chat** beside the specific run. Agent shows the selected thread and its provider. Type a question or select **How is this thread going?** to fill the draft. Nothing goes to a model until you send.
+
+Each side question uses your matching CLI account to fork the thread’s latest saved context. Code Stack includes the current activity signal and up to six recent side exchanges. Work still in progress may not appear in the saved copy. If the selected session cannot be forked, Code Stack reports an error and leaves the draft in place. **Stop** cancels only the side request. Closing the panel hides the discussion. **End chat** discards it and restores your previous Agent chat and draft. Side chats stay out of Code Stack’s saved history. Provider retention policies and quota still apply.
+
 Chat requires at least one verified desktop profile for scoped history. Sign in to the selected provider’s local CLI with your subscription account. Use the same account as in the desktop app. Code Stack checks CLI sign-in separately and cannot verify that the accounts match. If prompted, copy the sign-in command into your terminal, then return and recheck. Sending requires a ready provider.
 
 Open the chat panel beside search, choose **Codex** or **Opus**, and start a thread or reopen one from history. **Send** or Enter shares your draft and recent thread messages with the selected provider, which may process them remotely and consume subscription quota. Shift+Enter adds a line. To resize the docked panel by keyboard, focus its divider and press the left or right arrow.
@@ -72,7 +100,7 @@ Use **Stop** to cancel a pending reply and history to archive or restore chats. 
 
 ## Local data
 
-Code Stack reads provider metadata for verified local profiles and writes only to its own app data. It uses Codex’s conversation name for titles and shows an untitled label if the name is empty. Older Codex conversations without verified ownership are excluded. Saved views, pins, aliases, tags and project links are scoped to the currently verified combination of profiles.
+Code Stack reads provider metadata for verified local profiles and writes only to its own app data. It uses Codex’s conversation name for titles and shows an untitled label if the name is empty. Older Codex conversations without verified ownership are excluded. Saved views, pins, flags, aliases, tags and project links are scoped to the currently verified combination of profiles.
 
 On macOS, automatic scans skip project-folder and Codex conversation-file checks under `/Volumes`, including paths that reach it through symlinks. **Source status** counts skipped Codex conversation-file checks. If automatic grouping lacks a verified project folder on an external volume, use **Link projects…** from the project menu. Explicitly opening a conversation on an external drive can still show a macOS permission dialog. Existing macOS permissions apply.
 

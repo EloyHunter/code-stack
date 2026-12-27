@@ -278,6 +278,19 @@ fn claude_keeps_unfiled_empty_archived_and_other_profile_isolation() {
         .iter()
         .any(|r| r.project.is_none() && r.archived));
     assert!(claude::check_open(&home, &scope, &format!("local_{A}")).is_ok());
+    let target = format!("local_{A}");
+    let lookup = || claude::checked_cli_id(&home, &scope, &target);
+    assert_eq!(lookup().unwrap(), None);
+    for (cli, expected) in [(B, Some(B)), ("--continue", None), ("last", None)] {
+        let mut record = session(A, false);
+        record["cliSessionId"] = json!(cli);
+        fs::write(
+            profile_dir.join(format!("{target}.json")),
+            record.to_string(),
+        )
+        .unwrap();
+        assert_eq!(lookup().unwrap().as_deref(), expected);
+    }
     assert_eq!(
         claude::check_open(&home, &scope, &format!("local_{B}")),
         Err(ARCHIVED.into())
@@ -592,6 +605,51 @@ fn codex_uses_wal_verified_ownership_native_membership_and_existing_rollouts() {
         .unwrap();
     let changed = codex::scan(&home, &key).unwrap();
     assert_eq!((changed.threads.len(), changed.links.len()), (3, 0));
+    // Sidebar history is optional and can arrive after the state database.
+    state
+        .execute_batch(
+            "ALTER TABLE threads ADD COLUMN thread_source TEXT;
+        UPDATE threads SET thread_source='agent_created_thread', created_at_ms=200;",
+        )
+        .unwrap();
+    state
+        .execute(
+            "UPDATE threads SET thread_source='user',created_at_ms=100 WHERE id=?1",
+            [&ids[0]],
+        )
+        .unwrap();
+    assert!(codex::scan(&home, &key).unwrap().links.is_empty());
+    let history = Connection::open(home.join("thread_history_1.sqlite")).unwrap();
+    history.execute_batch("PRAGMA journal_mode=WAL;
+        CREATE TABLE thread_turns(thread_id,turn_id,root_turn_id,rollout_ordinal);
+        CREATE TABLE thread_items(thread_id,turn_id,item_type,started_at_ms,completed_at_ms,item_json);").unwrap();
+    for i in [0, 2, 3, 5, 6, 7] {
+        history
+            .execute(
+                "INSERT INTO thread_turns VALUES(?1,?2,?3,1)",
+                params![ids[i], ids[i], ids[0]],
+            )
+            .unwrap();
+    }
+    history
+        .execute(
+            "INSERT INTO thread_items VALUES(?1,?1,'mcpToolCall',199,201,?2)",
+            params![
+                ids[0],
+                json!({"server":"codex_app","tool":"create_thread","status":"completed"})
+                    .to_string()
+            ],
+        )
+        .unwrap();
+    let sidebar = codex::scan(&home, &key).unwrap();
+    assert_eq!(sidebar.links.len(), 1);
+    assert_eq!(sidebar.links[0].kind, "sidebar");
+    assert_eq!(
+        (&sidebar.links[0].parent, &sidebar.links[0].child),
+        (&ids[0], &ids[3])
+    );
+    history.execute_batch("DROP TABLE thread_items").unwrap();
+    assert!(codex::scan(&home, &key).unwrap().links.is_empty());
     assert!(codex::check_open(&home, &key, &ids[0]).is_ok());
     assert_eq!(
         codex::check_open(&home, &key, &ids[1]),
