@@ -1,5 +1,8 @@
 export const flagPath = '<path d="M5 21V4c5-4 9 4 15 0v10c-6 4-10-4-15 0"/>';
 const paths: Record<string,string> = {
+ desk:'<path d="M3 14 6 5a2 2 0 0 1 2-1.5h8a2 2 0 0 1 2 1.5l3 9v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3 13h5l1.7 2.5h4.6L16 13h5M9 8h6"/>',
+ eye:'<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
+ threads:'<path d="M7 4h14M7 12h14M7 20h14M3 4h.2M3 12h.2M3 20h.2"/>',
  note:'<path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v8l-6 6H6a2 2 0 0 1-2-2z"/><path d="M20 14h-4a2 2 0 0 0-2 2v4M8 9h8m-8 4h3"/>',
  flag:flagPath,
  agent:'<path d="M20 12a7 7 0 0 1-7 7H9l-5 3v-6a7 7 0 0 1-1-4V9a6 6 0 0 1 6-6h5"/><path d="m18 2 1.3 3.7L23 7l-3.7 1.3L18 12l-1.3-3.7L13 7l3.7-1.3z"/>',
@@ -38,7 +41,7 @@ const paths: Record<string,string> = {
 };
 const svg=(body:string,cls='')=>'<svg class="'+cls+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+body+'</svg>';
 export const ic=(k:string,cls='')=>svg(paths[k] ?? paths.folder,cls);
-export const logo=svg('<g stroke="none"><path fill="#4436b5" d="m1 16.5 11-5.7 11 5.7-11 6.1z"/><path fill="#6658e7" stroke="var(--side)" stroke-width="1.1" d="m.3 12 11.7-6 11.7 6L12 18.3z"/><path fill="#8878fb" stroke="var(--side)" stroke-width="1.1" d="M.2 7.6 12 1l11.8 6.6L12 13.9z"/><path fill="#aea5ff" d="m1.4 7.6 10.6-6 4.8 2.7L6 10z"/></g>');
+export const logo=svg('<g stroke="none"><path fill="#1443ac" d="m1 16.5 11-5.7 11 5.7-11 6.1z"/><path fill="#2964de" stroke="var(--side)" stroke-width="1.1" d="m.3 12 11.7-6 11.7 6L12 18.3z"/><path fill="#5794fc" stroke="var(--side)" stroke-width="1.1" d="M.2 7.6 12 1l11.8 6.6L12 13.9z"/><path fill="#84b8ff" d="m1.4 7.6 10.6-6 4.8 2.7L6 10z"/></g>');
 const codex=svg('<rect x="1" y="1" width="22" height="22" rx="6" fill="#4386e8" stroke="none"/><path stroke="#fff" stroke-width="2.1" d="m6 8 4 4-4 4m6 0h5.5"/>');
 const claude=svg('<g stroke="#df7042" stroke-width="2.45">'+Array.from({length:12},(_,i)=>'<path transform="rotate('+(30*i-8)+' 12 12)" d="M12 12V'+[2,2.7,1.6,2.4][i%4]+'"/>').join('')+'</g>');
 export const symbol=(s:string)=>s==='claude'?claude:s==='codex'?codex:ic('folder');

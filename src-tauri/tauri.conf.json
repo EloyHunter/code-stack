@@ -1,7 +1,7 @@
 {
   "productName": "Code Stack",
-  "version": "0.3.7",
-  "identifier": "local.codestack.dashboard",
+  "version": "0.4.0",
+  "identifier": "local.codestack.desk",
   "build": {
     "frontendDist": "../dist"
   },
@@ -9,9 +9,9 @@
     "windows": [
       {
         "label": "main",
-        "title": "Code Stack",
-        "width": 1200,
-        "height": 790,
+        "title": "Code Stack · Desk",
+        "width": 1380,
+        "height": 870,
         "minWidth": 380,
         "minHeight": 420,
         "resizable": true,

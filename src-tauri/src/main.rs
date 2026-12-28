@@ -6,6 +6,7 @@ mod cache;
 mod chat;
 mod providers;
 mod store;
+mod vault;
 
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use providers::PROVIDERS;
@@ -327,6 +328,17 @@ async fn set_thread_flag(
     .await
 }
 #[tauri::command]
+async fn vault_hubs(scope: String, root: String) -> Result<Vec<String>, String> {
+    background(move || vault::guarded(&scope, scopes, || vault::hubs(Path::new(&root)))).await
+}
+
+#[tauri::command]
+async fn vault_brief(scope: String, root: String, hub: String) -> Result<vault::Brief, String> {
+    background(move || vault::guarded(&scope, scopes, || vault::brief(Path::new(&root), &hub)))
+        .await
+}
+
+#[tauri::command]
 async fn dashboard(state: State<'_, Backend>, query: Query) -> Result<Page, String> {
     query.validate()?;
     let local = state.0.clone();
@@ -342,7 +354,7 @@ async fn dashboard(state: State<'_, Backend>, query: Query) -> Result<Page, Stri
             return Ok(store::changed_page(&current));
         }
         let mut p = store::page(&c, &current, &query).map_err(db_error)?;
-        if matches!(query.mode.as_str(), "map" | "search") {
+        if matches!(query.mode.as_str(), "map" | "search" | "desk") {
             let prefs = store::settings(&local.prefs).map_err(db_error)?;
             p.noted = store::project_notes::saved(&prefs, &p.scope).map_err(db_error)?;
         }
@@ -617,6 +629,8 @@ fn main() {
             guard_project_note,
             finish_note_close,
             dashboard,
+            vault_hubs,
+            vault_brief,
             refresh,
             clear_cache,
             open_thread,

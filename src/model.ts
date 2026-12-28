@@ -5,6 +5,8 @@ export type Provider = 'all' | 'codex' | 'claude';
 export type Mode = 'browse' | 'recent' | 'pinned' | 'archive' | 'hidden';
 export type Sort = 'relevance' | 'activity' | 'name';
 export type BrowseLayout = 'projects' | 'threads' | 'map';
+export const deskLabels = {recent:'Recent',waiting:'Waiting',working:'Working',unread:'Unread',flags:'Flags',watches:'Watches'};
+export type DeskFilter = keyof typeof deskLabels;
 export type MapRange = 'today' | 'yesterday' | '3days' | 'week' | 'month';
 /** A present key with an empty comment is still flagged. */
 export type ThreadFlags = Record<string, string>;
@@ -19,10 +21,11 @@ export interface Org {
 export type AgentModels = {codex: string | null; opus: string};
 export interface Prefs {
   browseLayout: BrowseLayout; mapRange: MapRange;
+  factory: {root:string; hubs:Record<string,string>};
   agentModels: AgentModels;
   agentOpen: boolean; agentWidth: number;
   night: boolean; compact: boolean; folded: boolean; expanded: string[];
-  org: Org; views: { name: string; rule: Rule }[];
+  org: Org; views: { name: string; rule: Rule; deskFilter?: DeskFilter }[];
 }
 export interface Row {
   key: string; title: string; project: string; projectKey: string; provider: string; branch: string;
@@ -74,7 +77,8 @@ function readRule(value: unknown): Rule {
 export function readPrefs(json: string, defaultNight = window.matchMedia('(prefers-color-scheme: dark)').matches): Prefs {
   let value: unknown;
   try { value = JSON.parse(json); } catch { value = {}; }
-  const v = record(value), org = record(v.org), models = record(v.agentModels);
+  const v = record(value), org = record(v.org), models = record(v.agentModels), factory = record(v.factory);
+  const safeName = (value:unknown) => typeof value==='string' && value.length<=4096 ? value : '';
   const defaults = [
     {name: 'Today', rule: {...defaultRule(), days: 1}},
     {name: 'Release work', rule: {...defaultRule(), text: 'release'}},
@@ -82,6 +86,7 @@ export function readPrefs(json: string, defaultNight = window.matchMedia('(prefe
     {name: 'Research', rule: {...defaultRule(), tag: 'research'}}
   ];
   return {
+    factory: {root:safeName(factory.root), hubs:dict(factory.hubs,safeName)},
     browseLayout: choice(v.browseLayout, ['projects', 'threads', 'map'], 'projects'),
     mapRange: choice(v.mapRange, ['today', 'yesterday', '3days', 'week', 'month'], 'week'),
     agentModels: {codex: string(models.codex) || null, opus: string(models.opus) || 'opus'},
@@ -91,7 +96,13 @@ export function readPrefs(json: string, defaultNight = window.matchMedia('(prefe
     expanded: Array.isArray(v.expanded) ? strings(v.expanded) : ['*'],
     org: {pins: strings(org.pins), hidden: strings(org.hidden), aliases: dict(org.aliases, string),
       groups: dict(org.groups, string), tags: dict(org.tags,v => strings(v,32)), recent: strings(org.recent,200), split: strings(org.split)},
-    views: Array.isArray(v.views) ? v.views.slice(0,100).map(record).map(view => ({name: string(view.name,64), rule: readRule(view.rule)})).filter(v => v.name) : defaults
+    views: Array.isArray(v.views) ? v.views.slice(0,100).map(record).map(view => {
+      const rule=readRule(view.rule), name=string(view.name,64), tab=view.deskFilter;
+      if(record(view.rule).mode==='browse' && !rule.text.trim() && typeof tab==='string' && Object.hasOwn(deskLabels,tab)){
+        return {name,rule,deskFilter:tab as DeskFilter};
+      }
+      return {name,rule};
+    }).filter(v => v.name) : defaults
   };
 }
 export const providerName = (value: string) => value === 'codex' ? 'Codex' : value === 'claude' ? 'Claude' : 'All apps';

@@ -9,19 +9,23 @@ export const count = (n: number, noun: string) => n.toLocaleString() + ' ' + nou
 export const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 const icons: Record<Mode, string> = {browse:'grid',recent:'clock',pinned:'pin',archive:'archive',hidden:'folder'};
 const viewIcons: Record<string,string> = Object.assign(Object.create(null), {Today:'sun','Release work':'rocket',Design:'shapes',Research:'flask'});
-export function sidebar(p: Prefs, rule: Rule, page: Page, selected: number, busy: boolean) {
-  const modes: Mode[] = ['browse','recent','pinned','archive'];
+export function sidebar(p: Prefs, rule: Rule, page: Page, selected: number, busy: boolean, desk = false) {
+  const layouts = [['desk','desk','Desk'],['projects','folder','Projects'],['threads','threads','Threads'],['map','map','Map']];
+  const workspace = layouts.map(([key, icon, label]) => {
+    const current = selected < 0 && rule.mode==='browse' && key===(desk?'desk':p.browseLayout);
+    return '<button class="nav '+(current?'active':'')+'"'+action('layout',key)+(current?' aria-current="page"':'')+'>'+ic(icon)+label+'</button>';
+  }).join('');
+  const modes: Mode[] = ['recent','pinned','archive'];
   if (p.org.hidden.length || rule.mode === 'hidden') modes.push('hidden');
   const nav = modes.map(mode => {
     const current = selected < 0 && mode === rule.mode;
-    const amount = mode === 'browse' && rule.mode === 'browse' && !rule.text && page.projects.length && !hasFilter(rule) ? page.projects.length : 0;
-    return '<button class="nav '+ (current?'active':'') +'"'+action('navigate',mode)+(current?' aria-current="page"':'')+'>'+ic(icons[mode])+modeNames[mode]+(amount?'<span class="amount">'+amount+'</span>':'')+'</button>';
+    return '<button class="nav '+ (current?'active':'') +'"'+action('navigate',mode)+(current?' aria-current="page"':'')+'>'+ic(icons[mode])+modeNames[mode]+'</button>';
   }).join('');
   const views = p.views.map((v,i) => '<div class="saved-item"><button class="nav '+(i===selected?'active':'')+'"'+action('view',String(i))+'><span class="view-icon v-'+(viewIcons[v.name]||'bookmark')+'">'+ic(viewIcons[v.name]||'bookmark')+'</span><span class="ell">'+esc(v.name)+'</span></button><button class="square delete-view"'+action('delete-view',String(i))+attr('Remove saved view '+v.name)+'>'+ic('x')+'</button></div>').join('');
   const warn = page.sources.some(s=>s.state==='stale'||s.state==='unavailable');
   const ready = page.sources.filter(s=>s.state==='ready').length;
   const label = busy?'Refreshing…':warn?'Source status':ready?'Local workspace':'Index status';
-  return '<div class="brand">'+logo+'Code Stack<button class="square"'+action('sidebar')+attr('Hide sidebar')+'>'+ic('sidebar')+'</button></div><nav aria-label="Library">'+nav+'</nav><hr><div class="sidelabel flex">Saved views<button class="square spacer"'+action('save')+attr('Save current view')+'>'+ic('plus')+'</button></div><nav aria-label="Saved views">'+views+'</nav><div class="last"><button class="nav"'+action('launch')+'>'+ic('bolt')+'Quick Launch<span class="flex"><kbd>'+(mac?'⌥':'Alt')+'</kbd><kbd>Space</kbd></span></button><button class="nav"'+action('appearance')+'>'+ic('sliders')+'Appearance</button><hr><div class="stamp flex"><button class="status-button"'+action('sources')+attr('Source status and refresh')+'><i class="indicator '+(busy?'wait':warn?'warn':'')+'"></i>'+label+'</button><button class="square"'+action('theme')+attr('Switch color mode')+'>'+ic(p.night?'sun':'moon')+'</button></div></div>';
+  return '<div class="brand">'+logo+'Code Stack<button class="square"'+action('sidebar')+attr('Hide sidebar')+'>'+ic('sidebar')+'</button></div><nav aria-label="Workspace">'+workspace+'</nav><hr><div class="sidelabel">Library</div><nav aria-label="Library">'+nav+'</nav><hr><div class="sidelabel flex">Saved views<button class="square spacer"'+action('save')+attr('Save current view')+'>'+ic('plus')+'</button></div><nav aria-label="Saved views">'+views+'</nav><div class="last"><button class="nav"'+action('launch')+'>'+ic('bolt')+'Quick Launch<span class="flex"><kbd>'+(mac?'⌥':'Alt')+'</kbd><kbd>Space</kbd></span></button><button class="nav"'+action('appearance')+'>'+ic('sliders')+'Appearance</button><hr><div class="stamp flex"><button class="status-button"'+action('sources')+attr('Source status and refresh')+'><i class="indicator '+(busy?'wait':warn?'warn':'')+'"></i>'+label+'</button><button class="square"'+action('theme')+attr('Switch color mode')+'>'+ic(p.night?'sun':'moon')+'</button></div></div>';
 }
 export const hasFilter = (r: Rule) => !!(r.provider!=='all'||r.project||r.days||r.tag||r.section||r.byApp);
 // With an empty query, search returns every visible thread, ordered before pagination.
@@ -34,12 +38,13 @@ export function isFlat(r: Rule, layout: BrowseLayout = 'projects') {
   const mode = dashboardMode(r, layout);
   return !!r.text.trim() || mode === 'search' || mode === 'archive' || mode === 'recent';
 }
-export function layoutSwitch(layout: BrowseLayout) {
+export function layoutSwitch(layout: BrowseLayout, legendOnly=false) {
   const button = (value: BrowseLayout, icon: string, label: string, hint: string) =>
     '<button type="button"' + action('layout', value) + ' aria-pressed="' + (layout === value) +
     '" aria-controls="rows" title="' + hint + '">' + ic(icon) + label + '</button>';
   const legend = layout === 'threads' ? '<span class="read-legend" title="A dashed outline indicates an estimate. Blank means no read status.">' +
     '<i class="thread-read" data-read="unread"></i>Unread<i class="thread-read" data-read="seen"></i>Seen</span>' : '';
+  if(legendOnly)return legend;
   return '<span class="layout-switch" role="group" aria-label="Browse layout">' +
     button('projects', 'folder', 'Projects', 'Group threads by project') +
     button('threads', 'list', 'Threads', 'Show all threads in one list') +

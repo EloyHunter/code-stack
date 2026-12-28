@@ -242,7 +242,7 @@ export function mapView(page: Page, width: number, options: ActivityView = {}) {
       (small ? '<circle class="map-hit"' + position + ' r="' + TARGET + '"/>' : '') +
       '<circle class="map-ring"' + position + ' r="' + px(c.r + (small ? 3 : 4.5)) + '"/>' +
       '<circle class="map-dot"' + position + ' r="' + px(c.r) + '" fill="' + colors.get(row.projectKey) + '"/>' +
-      (sidebarCount > 1 ? '<text class="map-sidebar-count" x="' + px(c.x) + '" y="' + px(c.y) + '" text-anchor="middle" dominant-baseline="central">' + sidebarCount + '</text>' : '') +
+      (sidebarCount ? '<text class="map-sidebar-count" x="' + px(c.x) + '" y="' + px(c.y) + '" text-anchor="middle" dominant-baseline="central">' + sidebarCount + '</text>' : '') +
       (schedule ? '<text class="map-count" x="' + px(c.x) + '" y="' + px(c.y + c.r + 11) + '" text-anchor="middle">' + (schedule.count > 999 ? '999+' : schedule.count) + '</text>' : '') +
       '<g class="map-marks" aria-hidden="true" transform="translate(' + px(c.x) + ' ' + px(c.y) + ')" data-radius="' + px(c.r) + '">' +
       marks(item, c.r, options.now ?? Date.now()) + '</g>' + badge + '</g>';
@@ -263,13 +263,25 @@ export function mapView(page: Page, width: number, options: ActivityView = {}) {
     '<div class="map-body"><div class="map-scene"><svg class="map-canvas" role="group" aria-label="' + esc(summary) + '" viewBox="0 0 ' + px(layout.width) + ' ' + px(layout.height) +
     '" style="max-width:' + px(layout.width) + 'px;aspect-ratio:' + px(layout.width) + '/' + px(layout.height) + '">' +
     '<g class="map-lines" aria-hidden="true">' + lines + '</g>' + circles + '</svg>' + labels + '</div>' +
-    '<section class="map-details" aria-label="Selected conversation"></section></div></div>' +
+    '<section class="map-details" aria-label="Conversation details"></section></div></div>' +
     '<div id="map-tip" role="tooltip" hidden></div>';
+}
+
+function mapOverview({nodes}: MapModel, faded: Set<string>) {
+  const hint = '<p>Select a circle to see its connections. Larger circles have more connections.</p>';
+  const chats = [...nodes.values()].filter(node => node.sidebarParent && !node.schedule)
+    .map(node => node.row).sort((a,b) => Number(faded.has(a.key)) - Number(faded.has(b.key)) ||
+      b.updated - a.updated || compare(a.key,b.key));
+  if (!chats.length) return hint;
+  const list = chats.map(row => '<li><button' + action('map-node',row.key) + ' data-origin="sidebar">' +
+    '<span class="map-sidebar-label"><span>' + esc(titleOf(row)) + '</span><span class="map-reason">' +
+    esc(projectOf(row)) + (faded.has(row.key) ? ' · Outside the range' : '') + '</span></span></button></li>').join('');
+  return hint + '<h3>' + count(chats.length,'sidebar chat') + '</h3><ul class="map-sidebar-list">' + list + '</ul>';
 }
 
 export function mapDetails(page: Page, key: string, options: ActivityView = {}) {
   const model = mapModel(page), node = model.nodes.get(key);
-  if (!node) return '<p>Select a circle to see its connections. Larger circles have more connections.</p>';
+  if (!node) return mapOverview(model, new Set(page.map?.faded));
   const {row, schedule} = node, related = connections(page, key, model);
   const rows = new Map(page.results.map(item => [item.key, item]));
   const status = (id: string) => '<span data-activity-label="' + esc(id) + '">' + activityLabel(options.activity?.[id]) + '</span>';
@@ -302,7 +314,7 @@ export function markMap(container: HTMLElement, page: Page, key: string, options
   const nodes = Array.from(container.querySelectorAll<SVGElement>('.map-node'));
   const current = nodes.find(node => node.dataset.key === key);
   const found = !!current;
-  const changed = current && !current.classList.contains('selected');
+  const changed = current ? !current.classList.contains('selected') : nodes.some(node => node.classList.contains('selected'));
   for (const node of nodes) {
     const selected = node.dataset.key === key;
     node.classList.toggle('selected', selected);
@@ -315,7 +327,9 @@ export function markMap(container: HTMLElement, page: Page, key: string, options
     line.classList.toggle('on', found && (line.dataset.parent === key || line.dataset.child === key));
   }
   const details = container.querySelector('.map-details');
-  if (details) {
+  // The overview only changes when the map is redrawn or a selection clears.
+  // Keep the focused button in place on Escape with no visible selection.
+  if (details && (found || changed || !details.hasChildNodes())) {
     details.innerHTML = mapDetails(page, key, options);
     if (changed) details.scrollTop = 0;
   }

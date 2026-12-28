@@ -1,0 +1,113 @@
+#brief {
+  --gutter: 21px;
+  --space: 19px;
+  width: min(100vw,clamp(340px,27vw,385px));
+  flex: none;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scroll-padding: 65px 0 20px;
+  background: var(--paper);
+  color: var(--ink);
+  border-left: 1px solid var(--line);
+  padding: 0 var(--gutter) var(--space);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+body.compact #brief { --space: 13px; --gutter: 17px }
+#brief button { gap: 6px }
+#brief svg { width: 16px; height: 16px }
+#brief button:disabled { opacity: .5; cursor: default }
+#brief .square { color: var(--quiet); margin-right: -5px }
+#brief strong, #brief h3, #brief label[for] { font-weight: 590 }
+#brief h2 { font-size: 20px; line-height: 1.26; font-weight: 650; letter-spacing: -.55px; text-wrap: pretty }
+#brief h3 { margin: 0 0 9px; font-size: 13px; letter-spacing: -.12px }
+#brief h3 span { margin-left: 4px; font-size: 12px; color: var(--quiet); font-weight: 450 }
+#brief .ctl { flex: none; font-size: 13px; font-weight: 550; height: 34px }
+#brief .brief-solid { color: white; background: #2863dc; border-color: #235ccf; box-shadow: inset 0 1px #ffffff21, 0 1px 3px #154db323 }
+#brief .brief-solid:hover { background: #2057c5 }
+.brief-top, .brief-line, .brief-meta, .brief-tools { display: flex; align-items: center; gap: 8px }
+.brief-top {
+  position: sticky; top: 0; z-index: 1; height: 58px;
+  background: var(--paper); border-bottom: 1px solid var(--line);
+}
+#brief .brief-top > svg { width: 19px; height: 19px }
+#brief-time { font-size: 12px; color: var(--quiet) }
+.brief-block { padding: var(--space) 0; border-bottom: 1px solid var(--line) }
+.brief-block:last-child { border: none }
+#brief-state { display: flex; align-items: center; gap: 7px; margin-bottom: 8px; color: var(--quiet); font-size: 12px; font-weight: 510 }
+#brief-state::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--faint) }
+#brief-state[data-signal=waiting]::before { background: #d48916 }
+#brief-state[data-signal=working]::before { background: var(--primary) }
+#brief-title { margin-bottom: 15px }
+.brief-meta { margin-top: 6px; color: var(--mid); align-items: baseline }
+.brief-meta svg { align-self: flex-start; color: var(--quiet); margin-top: 1px }
+#brief-branch { font: 12px/1.5 ui-monospace, Menlo, Consolas, monospace }
+.brief-primary { margin-top: var(--space); flex-wrap: wrap }
+#brief .brief-primary button, #brief-review .brief-line button { flex: 1 1 auto }
+.brief-tools { margin: 7px -6px -7px; gap: 1px; flex-wrap: wrap }
+.brief-tools button { color: var(--mid); height: 31px; padding: 0 6px; font-size: 12px }
+#brief .brief-tools .square { margin-right: 0 }
+.brief-tools button:is([aria-pressed=true],.active) { color: var(--primary); background: var(--tint2) }
+#brief-comment { border-left: 2px solid var(--primary); padding-left: 10px; margin-top: 15px; color: var(--mid); white-space: pre-wrap }
+#brief .project-note-button { width: calc(100% + 12px); margin: -6px; padding: 0 6px; height: 31px; font-weight: 590; color: var(--ink) }
+#brief .project-note-button span { color: var(--quiet); font-size: 12px; font-weight: 450 }
+#brief .project-note-button.saved svg:first-child { color: var(--primary) }
+.brief-factory { margin-top: 13px }
+.brief-link { color: var(--primary); font-size: 12px; font-weight: 560; padding: 4px 5px; margin-right: -5px }
+.brief-link:hover { background: var(--tint2) }
+.brief-hint, .brief-hub { color: var(--quiet); font-size: 12px; margin-top: 5px; line-height: 1.5 }
+#brief-details .brief-hint, .brief-hub { margin-left: 24px }
+#brief-settings, #brief-summary:not(:empty) {
+  background: var(--side); padding: 12px; border-radius: 9px; margin-top: 10px; color: var(--mid);
+}
+#brief-settings .brief-hint, #brief-summary .brief-hint { margin: 6px 0 }
+#brief.overlay #brief-drop { display: none }
+#brief-summary:not(:empty) { white-space: pre-wrap; max-height: 42dvh; overflow: auto; line-height: 1.55 }
+#brief-summary h3 { color: var(--ink); margin: 14px 0 3px }
+#brief-summary strong { color: var(--ink) }
+#brief [role=status]:not(:empty) { font-size: 12px; color: var(--mid); margin: 8px 0 }
+#brief label[for] { display: block; margin: 14px 0 6px }
+#brief-settings > label:first-child { margin-top: 0 }
+#brief :is(input:not([type=checkbox]),textarea,select) {
+  background: var(--paper); border: 1px solid var(--frame); border-radius: 7px;
+  padding: 7px 9px; min-width: 0; width: 100%; color: var(--ink); font: inherit;
+  box-shadow: inset 0 1px 2px #15284a06;
+}
+#brief input[type=checkbox] { width: 15px; height: 15px; flex: none; margin: 0; accent-color: var(--primary) }
+#brief :is(input,textarea,select):focus-visible { outline: 2px solid var(--primary); outline-offset: 1px }
+#brief textarea { display: block; resize: vertical; line-height: 1.5; min-height: 72px }
+#brief #brief-verified { min-height: 54px }
+#brief label[for=brief-verified] span { font-size: 12px; font-weight: 400; color: var(--quiet); margin-left: 4px }
+#brief input[type=search] { margin-bottom: 7px }
+.brief-rows { max-height: 33dvh; overflow: auto; padding: 2px; margin: 0 -8px; scrollbar-width: thin }
+.brief-rows :is(button,label), .brief-option {
+  display: flex; align-items: center; justify-content: flex-start; gap: 9px;
+  width: 100%; cursor: pointer; padding: 7px 6px; border-radius: 7px;
+}
+.brief-option { margin-left: -6px }
+.brief-rows label:hover, .brief-option:hover { background: var(--hover) }
+.brief-rows > * > span { display: grid; grid-template-columns: minmax(0,1fr); flex: 1; min-width: 0; gap: 2px }
+.brief-rows small { display: flex; gap: 8px; font-size: 11.5px; color: var(--quiet) }
+.brief-rows time { margin-left: auto; flex: none; font-variant-numeric: tabular-nums }
+.brief-rows button > svg:last-child { margin-left: auto; color: var(--faint) }
+.brief-rows button:focus-visible { outline-offset: -2px }
+#brief-compose > .brief-line { margin-top: var(--space); gap: 14px }
+#brief-compose h2 { font-size: 17px }
+#brief-compose .brief-link svg { transform: rotate(180deg) }
+#brief-subject { font-weight: 540; margin: 12px 0 -7px; color: var(--mid) }
+.brief-footer { position: sticky; bottom: -1px; background: var(--paper); padding: 12px 0 }
+.brief-footer button { width: 100% }
+#brief-review { margin-top: var(--space) }
+#brief #brief-markdown {
+  font: 12px/1.55 ui-monospace, Menlo, Consolas, monospace;
+  margin: 12px 0; height: max(200px,calc(100dvh - 332px)); padding: 12px;
+}
+@media (max-width:1049px) {
+  #brief:not([hidden]) { position: fixed; inset: 0 0 0 auto; z-index: 7; box-shadow: var(--shadow) }
+}
+@media (prefers-reduced-motion:no-preference) {
+  #brief:not([hidden]), #brief-compose:not([hidden]), #brief-review:not([hidden]) { animation: showBrief .16s ease-out }
+  @keyframes showBrief { from { opacity: .5; transform: translateX(4px) } }
+}
+@media (prefers-reduced-motion:reduce) { #brief button { transition: none } }

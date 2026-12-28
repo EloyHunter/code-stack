@@ -1,0 +1,140 @@
+#side { scrollbar-width:thin }
+#side .nav.active { color:#1e57bb }
+body.night #side .nav.active { color:var(--primary) }
+#side .sidelabel { letter-spacing:.1px; font-weight:570 }
+#side .nav[data-key=desk] svg { stroke-width:1.85 }
+#side .nav[data-action=launch] { gap:6px }
+#side .last kbd { font-size:11px; min-width:17px; padding:0 3px; height:19px }
+#agent-panel .chat-send { background:#2863dc }
+#agent-panel .chat-send:hover { background:#225ac2 }
+#brief.overlay:not([hidden]) {
+  position:fixed; inset:0 var(--chat-space,0) 0 auto; z-index:7;
+  box-shadow:-12px 0 45px #10234617, -1px 0 6px #10234607;
+}
+body:has(#brief.overlay) main::after {
+  content:""; position:fixed; inset:0 var(--chat-space,0) 0 0;
+  pointer-events:none; z-index:6; background:#112a4c1f;
+}
+.on-desk main { container-type:inline-size; --pad:clamp(18px,2vw,38px) }
+.on-desk .head { gap:10px }
+.on-desk .searchbox { flex:0 1 335px; min-width:0; height:36px; font-size:13px; border-radius:9px }
+.on-desk .searchbox input { font-size:13px }
+.on-desk #agent-toggle { height:36px; border-radius:9px }
+.on-desk #heading { flex:none; gap:9px; font-size:26px; letter-spacing:-.8px }
+.on-desk #heading small { background:none; padding:0; font-size:14px; font-weight:480 }
+.on-desk #tools { min-height:32px }
+.on-desk .tabs { padding:2px; background:var(--side); border:1px solid var(--line) }
+.on-desk .tabs button { height:27px; padding:0 11px; border-radius:6px; font-size:12.5px }
+.on-desk .tabs svg { width:15px; height:15px }
+.on-desk .controls { gap:5px }
+.on-desk .controls .ctl { height:32px; font-size:12.5px }
+.on-desk #list-caption { margin-top:12px; padding:0; display:block }
+.on-desk #colTitle { display:block }
+.desk-tabs {
+  display:flex; gap:clamp(10px,2.4cqw,24px); overflow-x:auto;
+  scrollbar-width:none; border-bottom:1px solid var(--line);
+}
+.desk-tabs::-webkit-scrollbar { display:none }
+.desk-tabs button {
+  border-radius:0; height:39px; gap:6px; font-size:13px; line-height:1; color:var(--mid);
+  border-bottom:2px solid transparent; padding-top:2px; font-weight:500;
+}
+.desk-tabs button:focus-visible { outline-offset:-2px }
+.desk-tabs button:hover { background:none; color:var(--primary) }
+.desk-tabs small {
+  font-size:11px; font-weight:540; font-variant-numeric:tabular-nums; line-height:17px;
+  border-radius:5px; padding:0 5px; color:var(--quiet); background:var(--side);
+}
+.desk-tabs button[aria-pressed=true] { font-weight:610; color:var(--primary); border-color:currentColor }
+.desk-tabs button[aria-pressed=true] small { color:inherit; background:var(--tint) }
+.desk-coverage { display:block; font-weight:420; color:var(--quiet); font-size:11.5px; line-height:16px; padding:9px 0 2px }
+.on-desk #feed { border:0; scroll-padding-top:12px }
+.on-desk #rows { container-type:inline-size }
+.desk-group {
+  display:flex; align-items:center; gap:8px; color:var(--ink); font-size:14px;
+  font-weight:610; letter-spacing:-.14px; padding:15px 6px 7px; line-height:22px;
+}
+.desk-group:not(:first-child) { margin-top:12px; border-top:1px solid var(--line) }
+.desk-group i svg { fill:currentColor; stroke:none; width:21px; height:21px }
+.desk-group small { font-size:12px; font-weight:450; color:var(--quiet); font-variant-numeric:tabular-nums }
+.desk-group>span svg { width:14px; height:14px; color:var(--quiet) }
+.desk-line {
+  display:flex; align-items:center; position:relative; border-radius:8px;
+  --indent:19px; --offset:calc(var(--indent) * var(--depth)); --gutter:30px;
+}
+.desk-line:hover { background:var(--hover) }
+.desk-line.chosen { background:var(--tint2); box-shadow:inset 0 0 0 1px var(--tint) }
+.desk-line.chosen::after {
+  content:""; position:absolute; left:0; height:19px; width:3px; border-radius:4px; background:var(--primary);
+}
+.desk-line.child::before {
+  content:""; position:absolute; top:0; left:calc(var(--offset) - 5px);
+  height:50%; width:9px; border:solid var(--frame); border-width:0 0 1px 1px;
+  border-bottom-left-radius:6px; pointer-events:none;
+}
+.desk-line.child:not(.last-child) {
+  background-image:linear-gradient(var(--frame),var(--frame));
+  background-position:calc(var(--offset) - 5px) top; background-size:1px 100%; background-repeat:no-repeat;
+}
+.desk-line .desk-select {
+  width:100%; min-height:39px; background:transparent; color:var(--ink); font-weight:435;
+  justify-content:flex-start; padding:5px 10px 5px calc(var(--offset) + var(--gutter)); gap:9px;
+  font-size:13.5px; line-height:19px; letter-spacing:-.05px;
+}
+.desk-select:has(.thread-read) .desk-title,.desk-select.active .desk-title { font-weight:560 }
+.desk-select.active .desk-title { color:var(--primary) }
+.desk-select .thread-state { flex:none; font-size:11.5px }
+.desk-select .thread-state span { display:inline }
+.desk-select .thread-state i { width:11px; height:11px }
+.desk-select .thread-read { width:6px; height:6px }
+.desk-select .time { flex:none; min-width:32px; font-size:12px; text-align:right }
+.desk-source svg { width:17px; height:17px }
+.desk-fold {
+  position:absolute; z-index:1; left:calc(var(--offset) + 4px); color:var(--quiet);
+  width:21px; height:24px; border-radius:5px;
+}
+.desk-fold:hover { color:var(--ink); background:var(--line) }
+.desk-fold svg { width:15px; height:15px }
+.desk-count { display:flex; align-items:center; gap:2px; font-size:11px; color:var(--quiet) }
+.desk-count svg { width:12px; height:12px }
+.desk-flag,.desk-watch { width:14px; height:14px; color:var(--mid) }
+.desk-flag { color:var(--flag); fill:currentColor }
+.desk-spacer { margin-left:auto }
+.desk-more { gap:5px; height:28px; font-size:12px; color:var(--quiet); margin-left:23px; padding:0 8px }
+.desk-more svg { width:14px; height:14px }
+.desk-more:hover { color:var(--primary) }
+body.compact .desk-group { padding-top:9px; padding-bottom:3px; margin-top:4px }
+body.compact .desk-select { min-height:31px }
+@container (max-width:740px) {
+  .on-desk #agent-toggle { width:36px; padding:0 }
+  .on-desk #agent-toggle span,.on-desk .controls .extra,.on-desk .controls .caret { display:none }
+  .on-desk .tabs button { padding:0 8px }
+  .on-desk .searchbox { flex-basis:255px }
+  .desk-tabs { justify-content:space-between; gap:8px }
+  .desk-tabs button { font-size:12.5px; gap:4px }
+}
+@container (max-width:620px) {
+  .on-desk .controls .ctl { width:31px; padding:0 }
+  .on-desk .controls .ctl span,.on-desk .searchbox kbd { display:none }
+  .on-desk .tabs button { gap:5px; font-size:12px }
+  .desk-tabs button { font-size:12px }
+  .desk-tabs small { font-size:10.5px; padding:0 3px }
+  .desk-line { --indent:15px; --gutter:26px }
+  .desk-line .desk-select { gap:6px; padding-right:7px }
+  .desk-select .time { min-width:25px; font-size:11px }
+}
+@container (max-width:485px) {
+  .desk-tabs { gap:5px 14px; flex-wrap:wrap; justify-content:flex-start; padding-bottom:4px }
+  .desk-tabs button { height:28px; flex:1 0 26% }
+  .desk-line { --indent:12px }
+  .desk-line .thread-state span { display:none }
+  .desk-line .thread-state { font-size:10.5px }
+  .on-desk .tabs button { padding:0 6px }
+  .on-desk .head .searchbox { flex:1 1 100%; order:1 }
+  .on-desk .head { height:auto; padding:12px 0; flex-wrap:wrap }
+}
+@media(max-width:640px) {
+  .on-desk .head .searchbox { flex:1 1 100% }
+  .on-desk #heading { flex:1; font-size:23px }
+  .on-desk #list-caption { margin-top:8px }
+}

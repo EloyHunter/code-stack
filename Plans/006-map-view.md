@@ -27,9 +27,15 @@ an estimate of read status. An update time alone cannot establish completion.
 The [Codex adapter](../src-tauri/src/providers/codex_sidebar.rs) checks
 agent-created conversations in the verified profile. A link requires a
 unique owner of the first root turn and a one-to-one time match with a
-completed thread creation. Explicit spawn links take priority. Missing or
-ambiguous evidence leaves a conversation unlinked. Indexing requires no
-model call.
+completed thread creation. Chats that share a root can link to the direct
+creator in an earlier chat's first turn. Each step back to the root owner
+needs its own one-to-one match, and later turns can only veto it. Explicit
+spawn links take priority. Missing or ambiguous evidence leaves a
+conversation unlinked. Indexing requires no model call.
+
+The Map shows counts from one. Before selection it lists sidebar chats by
+title and project, newest first. Chats outside the chosen range follow the
+others and are labelled.
 
 **Start new chat** opens a separate discussion about a specific conversation.
 Sending a question requests a fork from its provider. Code Stack checks that

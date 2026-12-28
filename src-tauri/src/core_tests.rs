@@ -609,6 +609,66 @@ fn titles(page: &Page) -> Vec<&str> {
 }
 
 #[test]
+fn desk_keeps_flat_search_results_and_only_their_scoped_links() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = database(&dir.path().join("index")).unwrap();
+    let parent = "2026-12-26 10:00:00";
+    let child = "2026-12-26 11:00:00";
+    let older = "2026-11-01 12:00:00";
+    let mut snap = activity(&db, &[parent, child, older]);
+    snap.links = vec![
+        link(parent, child, "sidebar"),
+        link(older, parent, "started"),
+    ];
+    replace(&mut db, "codex", "one", &snap, false).unwrap();
+    snap.links = vec![link(parent, child, "side")];
+    snap.schedules = vec![schedule(older, &[child])];
+    replace(&mut db, "claude", "two", &snap, false).unwrap();
+
+    let mut q = query();
+    q.mode = "desk".into();
+    q.provider = "codex".into();
+    q.limit = 2;
+    let short = page(&db, &scopes(), &q).unwrap();
+    assert_eq!(short.total, 3);
+    assert_eq!(titles(&short), [child, parent]);
+    let graph = short.map.unwrap();
+    assert!(graph.faded.is_empty() && graph.schedules.is_empty());
+    assert_eq!(graph.links.len(), 1);
+    assert_eq!(graph.links[0].kind, "sidebar");
+    assert_eq!(
+        graph.links[0].parent,
+        key(&["codex", "one", "thread", parent])
+    );
+    assert_eq!(
+        graph.links[0].child,
+        key(&["codex", "one", "thread", child])
+    );
+
+    q.limit = 80;
+    q.provider = "claude".into();
+    let all = page(&db, &scopes(), &q).unwrap();
+    assert_eq!(titles(&all), [child, parent, older]);
+    let graph = all.map.unwrap();
+    assert!(graph.schedules.is_empty());
+    assert_eq!(graph.links.len(), 1);
+    assert_eq!(graph.links[0].child, claude_id(child));
+    q.text = "11:00:00".into();
+    let filtered = page(&db, &scopes(), &q).unwrap();
+    assert_eq!(titles(&filtered), [child]);
+    assert!(filtered.map.unwrap().links.is_empty());
+    q.text.clear();
+    q.org.hidden.insert(filtered.results[0].project_key.clone());
+    let hidden = page(&db, &scopes(), &q).unwrap();
+    assert_eq!(hidden.total, 0);
+    assert!(hidden.map.unwrap().links.is_empty());
+    q.org.hidden.clear();
+    assert_eq!(page(&db, &[None, None], &q).unwrap().total, 0);
+    q.mode = "search".into();
+    assert!(page(&db, &scopes(), &q).unwrap().map.is_none());
+}
+
+#[test]
 fn map_ranges_follow_local_calendar_days() {
     let dir = tempfile::tempdir().unwrap();
     let mut c = database(&dir.path().join("index")).unwrap();

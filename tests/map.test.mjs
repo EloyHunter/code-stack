@@ -332,6 +332,50 @@ test('satellites stay small, close to their parent and clear of every other circ
   }
 });
 
+test('a single same-project sidebar chat has a visible count and title before selection', () => {
+  const data=page(['creator','leaf'].map(key=>row(key,'p1',{provider:'codex'})),[link('creator','leaf','sidebar')]);
+  assert.equal(ui.mapModel(data).nodes.get('leaf').parent,'creator');
+  const html=ui.mapView(data,900);
+  const creator=html.match(/<g class="map-node"[^>]*data-key="creator"[\s\S]*?<\/g>/);
+  assert.match(creator[0],/map-sidebar-count[^>]*>1<\/text>/);
+  assert.doesNotMatch(html+ui.mapDetails(data,'creator'),/Orchestrator/);
+  const details=ui.mapDetails(data,'');
+  assert.match(details,/data-action="map-node" data-key="leaf"/);
+  assert.match(details.replace(/<[^>]*>/g,''),/Title leaf/);
+  assert.match(ui.mapDetails(data,'leaf'),/data-action="open" data-key="leaf"/);
+});
+
+test('unselected Map lists each visible sidebar chat once by recency, including nested creators', () => {
+  const duplicate={provider:'codex',title:'Review <draft>'};
+  const rows=[row('root','p1',{provider:'codex'}),row('hub','p1',{provider:'codex',updated:20}),
+    row('older','p1',{...duplicate,updated:10}),row('latest','p2',{...duplicate,project:'A & B',updated:30}),
+    row('orphan','p1',{provider:'codex',updated:40})];
+  const links=[link('root','hub','sidebar'),link('hub','older','sidebar'),link('hub','latest','sidebar'),
+    link('hub','latest','sidebar'),link('hidden','orphan','sidebar'),link('hub','filtered','sidebar')];
+  const details=ui.mapDetails(page(rows,links),'');
+  const buttons=[...details.matchAll(/<button\b[^>]*data-action="map-node" data-key="([^"]+)"[^>]*>([\s\S]*?)<\/button>/g)];
+  assert.deepEqual(buttons.map(m=>m[1]),['latest','hub','older']);
+  const labels=buttons.map(m=>m[2].replace(/<[^>]*>/g,''));
+  assert.match(labels[0],/Review &lt;draft&gt;/);
+  assert.match(labels[0],/A &amp; B/);
+  assert.match(labels[1],/Title hub/);
+  assert.match(labels[2],/Review &lt;draft&gt;/);
+  assert.match(labels[2],/Project p1/);
+  assert.doesNotMatch(details,/<draft>|A & B|Title orphan/);
+});
+
+test('the sidebar overview puts in-range chats first and marks outside chats, newest first in each group', () => {
+  const keys=['older','outside','recent','newest'];
+  const rows=['root',...keys].map((key,i)=>row(key,'p1',{provider:'codex',updated:i*100}));
+  const data=page(rows,keys.map(key=>link('root',key,'sidebar')),['outside','newest']);
+  const details=ui.mapDetails(data,'');
+  const buttons=[...details.matchAll(/<button\b[^>]*data-action="map-node" data-key="([^"]+)"[^>]*>([\s\S]*?)<\/button>/g)];
+  assert.deepEqual(buttons.map(m=>m[1]),['recent','older','newest','outside']);
+  for (const [,key,label] of buttons) {
+    assert.equal(label.replace(/<[^>]*>/g,'').includes('Outside the range'),data.map.faded.includes(key));
+  }
+});
+
 test('a Codex orchestrator can have both a creator and 16 sidebar chats', () => {
   const children=Array.from({length:16},(_,i)=>'child'+i);
   const data=page(['origin','hub',...children].map(key=>row(key,'p',{provider:'codex'})),
@@ -377,4 +421,9 @@ test('Codex sidebar links respect project boundaries, hidden endpoints and dupli
   assert.equal(result.links.length,1);
   assert.doesNotMatch(ui.mapView(page([b],links),500),/data-sidebar-parent|map-sidebar-count/);
   assert.doesNotMatch(ui.mapView(page([a,b],[link('a','b')]),500),/data-sidebar-parent|map-sidebar-count/);
+  const hint=ui.mapDetails(page([a,b]),'');
+  assert.match(hint,/Select a circle/);
+  assert.doesNotMatch(hint,/sidebar|map-node/i);
+  assert.equal(ui.mapDetails(page([b],links),''),hint);
+  assert.equal(ui.mapDetails(page([a,b],[link('a','b')]),''),hint);
 });

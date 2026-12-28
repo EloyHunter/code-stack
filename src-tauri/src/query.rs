@@ -535,6 +535,33 @@ pub(super) fn query_in(
         results = rows
             .query_map(params_from_iter(args.iter()), &read)?
             .collect::<DbResult<_>>()?;
+        if q.mode == "desk" && !complete {
+            // Bind the final page as one parameter. Neither filtering nor the
+            // limit should pull in a neighbour or a scheduled run.
+            let keys: Vec<_> = results.iter().map(|row| &row.key).collect();
+            let shown = serde_json::to_string(&keys)
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+            let mut recorded = tx.prepare(
+                "WITH shown(k) AS MATERIALIZED (SELECT value FROM json_each(?1))
+                 SELECT parent,child,kind FROM links
+                 WHERE parent IN shown AND child IN shown ORDER BY parent,child",
+            )?;
+            let links = recorded
+                .query_map([shown], |r| {
+                    Ok(MapLink {
+                        parent: r.get(0)?,
+                        child: r.get(1)?,
+                        kind: r.get(2)?,
+                    })
+                })?
+                .collect::<DbResult<_>>()?;
+            map = Some(MapData {
+                links,
+                schedules: vec![],
+                faded: vec![],
+                omitted_connected: 0,
+            });
+        }
     }
     Ok(Page {
         notes: project_notes::targets(&items, &q.org, q.by_app),

@@ -25,7 +25,7 @@ export function createProjectPanel(host: HTMLElement, mode: (open: boolean) => v
   let conversation: ReturnType<typeof projectConversation> | undefined;
   let query: ProjectQuery | null = null, page: Page;
   let editor: NoteEditor | undefined, last: Note | null = null, serial = 0;
-  let origin = '', top = 0, details = 0;
+  let origin = '', fromDesk = false, top = 0, details = 0;
   let closing = false, guarded = false, guardQueue = Promise.resolve();
 
   // Arm only after the listener is ready and before the first editable
@@ -175,6 +175,7 @@ export function createProjectPanel(host: HTMLElement, mode: (open: boolean) => v
     if (ticket !== serial || closing) return;
     detach();
     origin = owner.dataset.origin!;
+    fromDesk = !!owner.closest('#brief');
     top = feed.scrollTop;
     details = feed.querySelector('.map-details')?.scrollTop ?? 0;
     title.textContent = title.title = owner.dataset.project!;
@@ -200,16 +201,28 @@ export function createProjectPanel(host: HTMLElement, mode: (open: boolean) => v
     if (restore) {
       const returnFocus = () => {
         if (ticket !== serial) return;
-        const node = findNoteButton(feed.querySelectorAll<HTMLButtonElement>('.project-note-button'), e.target.key, origin);
-        if (node) {
+        const visible = (button: HTMLButtonElement) => button.offsetWidth && !button.closest('[inert]');
+        const buttons = document.querySelectorAll<HTMLButtonElement>('#brief .project-note-button,#feed .project-note-button');
+        const node = findNoteButton(Array.from(buttons).filter(visible), e.target.key, origin);
+        const row = Array.from(feed.querySelectorAll<HTMLButtonElement>('.desk-select'))
+          .find(b => b.dataset.key === origin && visible(b));
+        if (node || row) {
           feed.scrollTop = top;
           feed.querySelector('.map-details')?.scrollTo(0, details);
         }
-        (node ?? feed).focus({preventScroll:true});
+        // A narrow inspector may still cover the list while composing.
+        const close = document.querySelector<HTMLButtonElement>('#brief [data-brief="close"]');
+        (node ?? row ?? (close && visible(close) ? close : feed)).focus({preventScroll:true});
       };
-      // A width change redraws the map in ResizeObserver after the first frame.
+      // The Desk inspector can be inert or absent until the chat visibility
+      // change is observed. Retry after that mutation, even without a frame.
       returnFocus();
-      requestAnimationFrame(() => requestAnimationFrame(returnFocus));
+      const fallback = document.activeElement;
+      const retry = () => {
+        if (document.activeElement === fallback || document.activeElement === document.body) returnFocus();
+      };
+      if (fromDesk) window.setTimeout(retry,0);
+      else requestAnimationFrame(() => requestAnimationFrame(retry));
     }
     return true;
   }

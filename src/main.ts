@@ -1,12 +1,15 @@
 import './style.css';
 import './chat.css';
 import './project-note.css';
+import './desk.css';
+import { createBrief } from './brief';
+import { deskKeys, deskModel, deskRows, deskTabs } from './desk';
 import { createChatPanel } from './chat-panel';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { createWriter, escapeHtml as esc, moveFirst, toggle } from './helpers.mjs';
 import { ic, logo } from './icons';
-import { defaultRule, daysName, emptyPage, modeNames, providerName, readPrefs } from './model';
+import { defaultRule, daysName, deskLabels, type DeskFilter, emptyPage, modeNames, providerName, readPrefs } from './model';
 import type { MapRange, Mode, Page, Project, Provider, Row, Rule, ThreadFlags } from './model';
 import { mapView, markMap } from './map';
 import { activityKeys, finishWindow, mapTooltips, updateActivity, updateThreadActivity, watchStrip } from './map-activity';
@@ -30,14 +33,18 @@ const chatPanel=createChatPanel(()=>prefs,()=>void persist(),()=>loadState(false
   const noted=new Set(page.noted);
   if(filled)noted.add(target.membership);else noted.delete(target.membership);
   page.noted=[...noted];
-  for(const button of rows.querySelectorAll<HTMLElement>('.project-note-button')){
+  if(showsDesk() && displayedRule===rule)drawDesk();
+  for(const button of document.querySelectorAll<HTMLElement>('.project-note-button')){
     if(page.notes[button.dataset.key!]===target.membership)button.classList.toggle('saved',filled);
   }
 });
 const isQuick=()=>!launcher.hidden;
-const showsMap=()=>isMap(rule,prefs.browseLayout);
-const showsThreads=()=>rule.mode==='browse' && prefs.browseLayout==='threads';
-const showsActivity=()=>showsMap() || showsThreads();
+// Desk is the entry point. Keep the last ordinary browse layout in the profile.
+let deskHome=true;
+const showsDesk=()=>deskHome && rule.mode==='browse' && !rule.text.trim();
+const showsMap=()=>!showsDesk() && isMap(rule,prefs.browseLayout);
+const showsThreads=()=>rule.mode==='browse' && !showsDesk() && (deskHome || prefs.browseLayout==='threads');
+const showsActivity=()=>showsDesk() || showsMap() || showsThreads();
 const watchDock=el('watch-dock'), tooltips=mapTooltips(rows);
 let watches:Watch[]=[], activity:Record<string,Activity>={};
 let flags:ThreadFlags={};
@@ -72,7 +79,9 @@ const threadObserver=new IntersectionObserver(entries=>{
 function paintActivity() {
   window.clearTimeout(expiryTimer);
   const now=Date.now();
-  if(showsThreads()){
+  if(showsDesk() && displayedRule===rule) {
+    drawDesk();
+  } else if(showsThreads()){
     for(const row of nearbyThreads)updateThreadActivity(row,activity[row.dataset.key!],now);
   } else if(showsMap()){
     updateActivity(rows,mapOptions());
@@ -86,7 +95,7 @@ function paintActivity() {
 async function refreshActivity() {
   if(!initialized || !foreground() || !showsActivity() || quickOnly || isQuick() || displayedRule!==rule || page.scope!==scope)return;
   if(activityBusy){activityAgain=true;return;}
-  const keys=showsMap()?activityKeys(page,watches):Array.from(nearbyThreads,row=>row.dataset.key!);
+  const keys=showsDesk()?deskKeys(page,watches,active):showsMap()?activityKeys(page,watches):Array.from(nearbyThreads,row=>row.dataset.key!);
   const generation=activityGeneration, source=page;
   if(!keys.length)return;
   activityBusy=true;
@@ -148,7 +157,7 @@ async function reconnectWatches() {
   } finally{if(generation===activityGeneration)watchBusy=false;}
 }
 async function setWatch(key:string,add:boolean,owner:HTMLElement) {
-  if(watchBusy || !initialized || !showsMap() || page.scope!==scope)return;
+  if(watchBusy || !initialized || !(showsMap() || showsDesk()) || page.scope!==scope || displayedRule!==rule)return;
   const row=page.results.find(r=>r.key===key);
   if(add && (!row || watches.some(w=>w.key===key)))return;
   if(add && watches.length>=24){notice('You can watch up to 24 conversations.');return;}
@@ -164,6 +173,7 @@ async function setWatch(key:string,add:boolean,owner:HTMLElement) {
     watches=next;
     if(add)watchedSince.set(key,started);
     else{pendingFinishes.delete(key);watchedSince.delete(key);}
+    if(showsDesk() && displayedRule===rule)drawDesk();
     if(showsMap()){
       drawWatches(true); markMap(rows,page,active,mapOptions());
       if(restore){
@@ -222,7 +232,14 @@ function appearance() {
   document.body.classList.toggle('compact',prefs.compact);
   document.body.classList.toggle('folded',prefs.folded);
 }
-function drawSidebar() { el('side').innerHTML=sidebar(prefs,rule,page,selected,busy); }
+let sideHTML='';
+function drawSidebar() {
+  const side=el('side'), focused=document.activeElement;
+  const html=sidebar(prefs,rule,page,selected,busy,deskHome);
+  if(sideHTML===html)return;
+  side.innerHTML=sideHTML=html;
+  if(focused instanceof HTMLButtonElement && !focused.isConnected)restoreFocus({a:focused.dataset.action,k:focused.dataset.key});
+}
 function selectedNode(container:HTMLElement, key:string) {
   return Array.from(container.querySelectorAll<HTMLButtonElement>('button[data-action="open"]')).find(n=>n.dataset.key===key);
 }
@@ -230,6 +247,150 @@ function restoreFocus(target:{a?:string;k?:string;origin?:string}|undefined) {
   if (!target?.a) return;
   const next=Array.from(el('workspace').querySelectorAll<HTMLElement|SVGElement>('button[data-action],.map-node')).find(n=>n.dataset.action===target.a && n.dataset.key===target.k && n.dataset.origin===target.origin && (n instanceof SVGElement || !!n.offsetWidth));
   next?.focus({preventScroll:true});
+}
+
+const inspector=el('brief'), chat=el('agent-panel'), caption=el('colTitle');
+inspector.setAttribute('aria-label','Thread details');
+const brief=createBrief(inspector,{invoke,prefs:()=>prefs,persist,notice,select:revealDesk,close:closeBrief});
+const folded=new Set<string>(), expanded=new Set<string>();
+let filter:DeskFilter='recent', deskLimit=80, briefVisible=true, overlay=false;
+let deskHTML='', tabsHTML='';
+let foldedDraft:{key:string;a?:string;k?:string}|undefined;
+const deskRow=(key:string)=>Array.from(rows.querySelectorAll<HTMLButtonElement>('.desk-select')).find(n=>n.dataset.key===key);
+// Details hides a mounted handover. It remains editable until the selection changes.
+const hasDraft=()=>!!inspector.querySelector('#brief-next');
+
+function syncOverlay() {
+  const modal=!el('agent-shade').hidden;
+  const covered=overlay && !inspector.hidden;
+  inspector.inert=modal;
+  document.querySelector('main')!.inert=el('side').inert=modal || covered;
+  inspector.classList.toggle('overlay',covered);
+  inspector.setAttribute('role',covered?'dialog':'complementary');
+  if(covered)inspector.setAttribute('aria-modal','true');else inspector.removeAttribute('aria-modal');
+}
+function sizeDesk() {
+  const dock=innerWidth>1150 ? chat.offsetWidth : 0;
+  inspector.style.setProperty('--chat-space',dock+'px');
+  const narrow=innerWidth-dock<1050;
+  if(narrow!==overlay){
+    overlay=narrow;
+    briefVisible=!overlay || inspector.contains(document.activeElement) || hasDraft();
+    if(showsDesk() && displayedRule===rule)syncBrief();
+  }
+  syncOverlay();
+}
+new ResizeObserver(sizeDesk).observe(chat);
+new MutationObserver(sizeDesk).observe(el('agent-shade'),{attributes:true,attributeFilter:['hidden']});
+new MutationObserver(()=>{
+  // Closing docked chat can bring the inspector back before the next frame.
+  sizeDesk();
+  if(!chat.hidden)return;
+  window.setTimeout(()=>{
+    if(chat.hidden && overlay && !inspector.hidden && !inspector.inert && document.activeElement===document.body)
+      inspector.querySelector<HTMLButtonElement>('[data-brief="close"]')?.focus({preventScroll:true});
+  },0);
+}).observe(chat,{attributes:true,attributeFilter:['hidden']});
+window.addEventListener('resize',sizeDesk);
+function syncBrief() {
+  if(foldedDraft?.key!==active)foldedDraft=undefined;
+  const row=briefVisible && showsDesk() && !cachePaused && initialized && displayedRule===rule && page.scope===scope
+    ? page.results.find(r=>r.key===active) : undefined;
+  inspector.hidden=!row;
+  brief.update(row?{page,row,...mapOptions()}:null);
+  syncOverlay();
+}
+function closeBrief() {
+  briefVisible=false;
+  syncBrief();
+  if(foldedDraft?.key===active){
+    restoreFocus(foldedDraft);
+    foldedDraft=undefined; active='';
+    if(rows.contains(document.activeElement))return;
+  }
+  (deskRow(active)??feed).focus({preventScroll:true});
+}
+function resetDesk() {
+  brief.reset();
+  foldedDraft=undefined;
+  folded.clear(); expanded.clear(); filter='recent'; deskLimit=80;
+  briefVisible=!overlay;
+}
+function drawDesk(reason:'refresh'|'tab'|'action'='action', disclosure?:HTMLElement) {
+  const focused=document.activeElement;
+  const options={...mapOptions(),expanded};
+  let view=deskModel(page,options,filter,folded);
+  let at=view.items.findIndex(i=>i.row.key===active);
+  // Keep the handover open after folding its row. Remember the control
+  // for focus return and leave the group folded across activity updates.
+  if(at>=0 || reason==='tab' || filter!=='recent' || !hasDraft() || !page.results.some(r=>r.key===active)){
+    foldedDraft=undefined;
+  } else if(disclosure && foldedDraft?.key!==active){
+    foldedDraft={key:active,a:disclosure.dataset.action,k:disclosure.dataset.key};
+  }
+  if(at<0 && !foldedDraft && active && reason!=='tab' && (hasDraft() || (reason==='refresh' && filter==='recent'))) {
+    // A new result can push a row past the group preview. A wait can
+    // also end while the owner is editing a handover. Preserve its target.
+    const row=page.results.find(r=>r.key===active);
+    if(row) {
+      revealFamily(row);
+      view=deskModel(page,options,filter,folded);
+      at=view.items.findIndex(i=>i.row.key===active);
+    }
+  }
+  if(at<0 && !foldedDraft){
+    if(overlay)briefVisible=false;
+    active=overlay?'':view.items[0]?.row.key??'';
+  } else deskLimit=Math.max(deskLimit,at+1);
+  if(selected>=0 && prefs.views[selected]?.deskFilter!==filter){
+    selected=-1;
+    drawSidebar();
+    el('heading').querySelector('span')!.textContent='Desk';
+  }
+  const tabs=deskTabs(view,page);
+  if(tabs!==tabsHTML) {
+    const x=caption.firstElementChild?.scrollLeft??0;
+    caption.innerHTML=tabsHTML=tabs;
+    caption.firstElementChild!.scrollLeft=x;
+  }
+  const html=page.results.length?deskRows(view,page,mapOptions(),active,deskLimit):emptyMain();
+  if(html!==deskHTML)rows.innerHTML=deskHTML=html;
+  if(disclosure && foldedDraft && !Array.from(rows.querySelectorAll<HTMLElement>('.desk-fold,.desk-more'))
+    .some(button=>button.dataset.action===foldedDraft?.a && button.dataset.key===foldedDraft?.k)){
+    foldedDraft={key:active,a:disclosure.dataset.action,k:disclosure.dataset.key};
+  }
+  syncBrief();
+  if(focused instanceof HTMLElement && !focused.isConnected && document.activeElement===document.body) {
+    restoreFocus({a:focused.dataset.action,k:focused.dataset.key,origin:focused.dataset.origin});
+    if(document.activeElement===document.body)(deskRow(active)??feed).focus({preventScroll:true});
+  }
+}
+function selectDesk(key:string,show:boolean) {
+  const button=deskRow(key);
+  if(!button || displayedRule!==rule)return;
+  active=key;
+  if(show)briefVisible=true;
+  markActive(true);
+  if(show && overlay)inspector.querySelector('button')?.focus({preventScroll:true});
+  else button.focus({preventScroll:true});
+  if(!activity[key]) {
+    window.clearTimeout(viewportTimer);
+    viewportTimer=window.setTimeout(refreshActivity,120);
+  }
+}
+function revealFamily(row:Row) {
+  expanded.add(row.projectKey);
+  for(const r of page.results)if(r.projectKey===row.projectKey)folded.delete(r.key);
+  filter='recent';
+}
+function revealDesk(key:string) {
+  const row=page.results.find(r=>r.key===key);
+  if(!row || !showsDesk() || displayedRule!==rule)return;
+  if(!deskRow(key)){
+    revealFamily(row); active=key;
+    drawDesk();
+  }
+  selectDesk(key,true);
 }
 function emptyMain() {
   if(initialized && !error && rule!==displayedRule)return empty('Searching local threads','Reading the matching projects and threads.');
@@ -249,31 +410,41 @@ function draw() {
   const focused=document.activeElement;
   const owner=focused instanceof HTMLButtonElement||focused instanceof SVGElement?{a:focused.dataset.action,k:focused.dataset.key,origin:focused.dataset.origin}:undefined;
   appearance(); drawSidebar();
-  const map=showsMap(), shown=activeRule();
-  const flat=isFlat(rule,prefs.browseLayout), projectKeys=new Set(expandedKeys());
+  const desk=showsDesk(), map=showsMap(), shown=activeRule();
+  document.body.classList.toggle('on-desk',desk);
+  const flat=!desk && isFlat(rule,prefs.browseLayout), projectKeys=new Set(expandedKeys());
   const showLayout=rule.mode==='browse' && !rule.text.trim();
   const heading=prefs.views[selected]?.name || (rule.mode!=='browse'?modeNames[rule.mode]:
-    rule.text.trim()?'Search results':map?'Map · '+rangeNames[prefs.mapRange]:flat?'All threads':'All projects');
+    rule.text.trim()?'Search results':desk?'Desk':map?'Map · '+rangeNames[prefs.mapRange]:flat?'All threads':'All projects');
   const pending=initialized && rule!==displayedRule && !error;
-  chatPanel.notes.view(initialized && !pending && !error && page.scope===scope && !cachePaused ? dashboardQuery(false) : null,page);
-  const total=pending?0:flat||map?page.total:page.projects.length;
+  // Desk attention tabs are local. Notes use the ordinary filtered Threads query.
+  const context=dashboardQuery(false);
+  chatPanel.notes.view(initialized && !pending && !error && page.scope===scope && !cachePaused ?
+    desk?{...context,mode:'search'}:context : null,page);
+  const total=pending?0:flat||map||desk?page.total:page.projects.length;
   el('heading').innerHTML='<span class="ell">'+esc(heading)+'</span><small>'+total.toLocaleString()+'</small>';
   el('cmd').hidden=!!rule.text; el('clearquery').hidden=!rule.text;
   el('tools').innerHTML=toolbar(shown,!map);
   const tags=chips(shown,page); el('tokens').innerHTML=tags; el('tokens').hidden=!tags;
-  el('list-caption').classList.toggle('thread-caption',flat||map);
+  el('list-caption').classList.toggle('thread-caption',flat||map||desk);
   el('list-caption').classList.toggle('map-caption',map);
-  if(showLayout)el('colTitle').innerHTML=layoutSwitch(prefs.browseLayout)+(map?rangeSwitch(prefs.mapRange):'');
-  else el('colTitle').textContent=pending?'Searching…':flat?count(page.total,'thread'):'Project / thread';
+  const ready=desk && initialized && !pending && !error && !cachePaused;
+  if(!ready) {
+    deskHTML=tabsHTML='';
+    syncBrief();
+    if(showLayout && !desk && (flat || map))caption.innerHTML=map?rangeSwitch(prefs.mapRange):layoutSwitch(prefs.browseLayout,true);
+    else caption.textContent=pending?'Searching…':flat?count(page.total,'thread'):desk?'':'Project / thread';
+  }
   const listStyle=showsThreads()?'threads':'flat';
-  const body=pending||map?'':flat?page.results.map(t=>thread(t,listStyle,rule.text,active===t.key,0,flags,page)).join(''):
+  const body=pending||map||desk?'':flat?page.results.map(t=>thread(t,listStyle,rule.text,active===t.key,0,flags,page)).join(''):
     page.projects.map(p=>project(p,projectKeys.has(p.key),active,histories.includes(p.key),flags)).join('');
   const more=flat?page.results.length<page.total:page.projects.length>=limit;
   const listClass=flat?(rule.provider==='all'?'flat':'flat single-app'):'tree';
   threadObserver.disconnect();
   nearbyThreads.clear();
   window.clearTimeout(viewportTimer);
-  if(map && !pending && page.results.length){
+  if(ready)drawDesk('refresh');
+  else if(map && !pending && page.results.length){
     rows.innerHTML=mapView(page,mapWidth(),mapOptions());
     markMap(rows,page,active,mapOptions());
   } else rows.innerHTML=body?'<div class="'+listClass+'">'+body+'</div><div id="map-tip" role="tooltip" hidden></div>'+
@@ -295,6 +466,7 @@ function drawQuick(loading=false) {
 }
 function clearScope(preserve=false) {
   clearActivity(preserve);
+  deskHome=true;resetDesk();
   browseSerial++; quickSerial++;
   displayedRule=null; displayedJump=null;pendingMainIndex=-1;pendingQuickIndex=0;
   closePanels(); prefs=readPrefs('{}'); flags={}; rule=defaultRule(); page=emptyPage(); quickPage=emptyPage();
@@ -352,8 +524,9 @@ async function loadState(refreshOnChange=true) {
   }
 }
 function dashboardQuery(quick:boolean) {
-  const r=quick?{...defaultRule(),mode:'quick',text:jump.value}:{...rule,mode:dashboardMode(rule,prefs.browseLayout)};
+  const r=quick?{...defaultRule(),mode:'quick',text:jump.value}:{...rule,mode:showsDesk()?'desk':dashboardMode(rule,prefs.browseLayout)};
   return {...r,scope,org:prefs.org,expanded:quick?[]:prefs.expanded,all:quick?[]:histories,limit:quick?40:limit,
+    ...(!quick && showsDesk()?{limit:10000}:{}),
     ...(!quick && showsMap()?{days:0,range:prefs.mapRange,limit:300}:{})};
 }
 async function readDashboard(quick:boolean) {
@@ -368,9 +541,10 @@ async function browse(resetTop=false) {
     const next=await readDashboard(false);
     if(serial!==browseSerial || scope!==token)return;
     if(next.scope!==token){suspendWatches();clearScope(true);await loadState(false);return;}
+    if(!rule.text && returnSpot)active=returnSpot.key;
     page=next; displayedRule=rule; first=false; error=''; draw(); void refreshActivity();
     if(resetTop)feed.scrollTop=0;
-    if(!rule.text && returnSpot){feed.scrollTop=returnSpot.top;active=returnSpot.key;returnSpot=null;markActive(false);}
+    if(!rule.text && returnSpot){feed.scrollTop=returnSpot.top;returnSpot=null;}
     if(pendingMainIndex>=0){
       const matches=rows.querySelectorAll<HTMLButtonElement>('.thread');
       active=matches[Math.min(matches.length-1,pendingMainIndex)]?.dataset.key||'';
@@ -411,7 +585,7 @@ const indexQueue: IndexRequest[]=[];
 let cachePaused=false;
 
 async function updateIndex(action: IndexAction, changed?: string[]) {
-  if(action==='clear'){cachePaused=true;clearActivity();draw();}
+  if(action==='clear'){cachePaused=true;clearActivity();resetDesk();draw();}
   const tail=indexQueue.at(-1);
   if(tail && action!=='clear' && tail.action!=='clear'){
     if(action==='rebuild')tail.action='rebuild';
@@ -499,6 +673,18 @@ function markQuick(index:number) {
 }
 function markActive(scroll:boolean) {
   if(showsMap()){markMap(rows,page,active,mapOptions());return;}
+  if(showsDesk()){
+    for(const button of rows.querySelectorAll<HTMLElement>('.desk-select')){
+      const current=button.dataset.key===active;
+      button.setAttribute('aria-pressed',String(current));
+      button.classList.toggle('active',current);
+      button.parentElement!.classList.toggle('chosen',current);
+    }
+    deskHTML='';
+    syncBrief();
+    if(scroll)deskRow(active)?.scrollIntoView({block:'nearest'});
+    return;
+  }
   const nodes=rows.querySelectorAll<HTMLButtonElement>('.thread');
   nodes.forEach(n=>n.classList.toggle('active',n.dataset.key===active));
   if(scroll)selectedNode(rows,active)?.scrollIntoView({block:'nearest'});
@@ -573,11 +759,13 @@ function editOrg(keys:string[], name:string, alias:boolean) {
 function saveView() {
   if(!initialized)return;
   if(prefs.views.length>=100){notice('Remove a saved view before adding another.');return;}
-  const summary=[rule.text && '“'+rule.text+'”',modeNames[rule.mode],providerName(rule.provider),rule.days?daysName(rule.days):'',rule.section,rule.tag,
+  const deskFilter=showsDesk()?filter:undefined;
+  const view=deskFilter?'Desk · '+deskLabels[deskFilter]:modeNames[rule.mode];
+  const summary=[rule.text && '“'+rule.text+'”',view,providerName(rule.provider),rule.days?daysName(rule.days):'',rule.section,rule.tag,
     page.choices.find(c=>c.key===rule.project)?.name,sortName(rule)].filter(Boolean).join(' · ');
   showForm('Save a view','<p>'+esc(summary)+'</p>'+inputField('name','View name','',64,true),'Save view',d=>{
     const name=valueOf(d,'name');if(!name)return;
-    prefs.views.push({name,rule:{...rule}});selected=prefs.views.length-1;void persist();draw();
+    prefs.views.push({name,rule:{...rule},deskFilter});selected=prefs.views.length-1;void persist();draw();
   });
 }
 function resetFilters() {
@@ -625,24 +813,60 @@ function handle(owner:HTMLElement) {
       if(innerWidth<=820){document.body.classList.toggle('show');if(document.body.classList.contains('show'))el('side').querySelector('button')?.focus();}
       else{prefs.folded=!prefs.folded;appearance();void persist();if(prefs.folded)el('hamburger').focus();}
       break;
-    case 'home':changeRule(defaultRule());break;
-    case 'navigate':if(Object.hasOwn(modeNames,key))changeRule({...defaultRule(),mode:key as Mode});break;
-    case 'view':if(prefs.views[Number(key)])changeRule({...prefs.views[Number(key)].rule},Number(key));break;
+    case 'home':deskHome=false;prefs.browseLayout='projects';changeRule(defaultRule());break;
+    case 'navigate':if(Object.hasOwn(modeNames,key)){deskHome=false;changeRule({...defaultRule(),mode:key as Mode});}break;
+    case 'view':{
+      const view=prefs.views[Number(key)];
+      if(!view)break;
+      deskHome=!!view.deskFilter;
+      if(view.deskFilter){
+        filter=view.deskFilter;
+        deskLimit=80; briefVisible=!overlay; returnSpot=null;
+      }
+      changeRule({...view.rule},Number(key));
+      break;
+    }
     case 'delete-view':
       if(!prefs.views[Number(key)])return;
       showForm('Remove saved view?','<p>'+esc(prefs.views[Number(key)].name)+'</p>','Remove',()=>{
         prefs.views.splice(Number(key),1);if(selected===Number(key))selected=-1;else if(selected>Number(key))selected--;void persist();draw();
       });break;
     case 'provider':changeRule({...rule,provider:key as Provider});break;
-    case 'layout':
-      if(!initialized || rule.mode!=='browse' || rule.text.trim() ||
-         (key!=='projects' && key!=='threads' && key!=='map') || key===prefs.browseLayout)break;
-      prefs.browseLayout=key;
-      void persist();
-      // Keep filters, loaded pages and expanded projects. Invalidate the previous result.
-      rule={...rule}; active=''; pendingMainIndex=-1; returnSpot=null; error='';
+    case 'layout':{
+      if(!initialized || (key!=='desk' && key!=='projects' && key!=='threads' && key!=='map'))break;
+      document.body.classList.remove('show');
+      if(rule.mode==='browse' && !rule.text && selected<0 && key===(deskHome?'desk':prefs.browseLayout))break;
+      deskHome=key==='desk';
+      if(key!=='desk'){prefs.browseLayout=key;void persist();}
+      if(deskHome){briefVisible=!overlay;filter='recent';}
+      // Keep active filters when changing layout, leave library views and search.
+      rule=rule.mode==='browse' && selected<0?{...rule,text:''}:defaultRule();
+      selected=-1; query.value=''; active=''; pendingMainIndex=-1; returnSpot=null; error='';
       draw(); void browse(true);
       break;
+    }
+    case 'desk-recent':case 'desk-filter':
+      if(!showsDesk() || displayedRule!==rule)break;
+      if(key===filter)break;
+      filter=(key||'recent') as DeskFilter;
+      deskLimit=80; briefVisible=!overlay;
+      drawDesk('tab');feed.scrollTop=0;
+      caption.querySelector<HTMLButtonElement>('[aria-pressed=true]')?.focus({preventScroll:true});
+      break;
+    case 'desk-select':selectDesk(key,true);break;
+    case 'desk-fold':
+      if(folded.has(key)){
+        folded.delete(key);
+        const row=getRow(key);
+        if(row)expanded.add(row.projectKey);
+      } else folded.add(key);
+      drawDesk('action',owner);
+      break;
+    case 'desk-more':
+      if(expanded.has(key))expanded.delete(key);else expanded.add(key);
+      drawDesk('action',owner);
+      break;
+    case 'desk-next':deskLimit+=80;drawDesk();break;
     case 'range':
       if(!initialized || !showsMap() || !Object.hasOwn(rangeNames,key) || key===prefs.mapRange)break;
       prefs.mapRange=key as MapRange;
@@ -655,17 +879,18 @@ function handle(owner:HTMLElement) {
       const membership=page.notes[key];
       if(!initialized || !membership || isQuick() || page.scope!==scope || displayedRule!==rule)break;
       tooltips.hide();
+      if(inspector.contains(owner))owner.dataset.project=getRow(owner.dataset.origin??'')?.project||'Unfiled';
       void chatPanel.notes.open({scope,key,membership},owner);
       break;
     }
     case 'map-chat':{
-      if(!initialized || !showsMap() || isQuick() || page.scope!==scope || displayedRule!==rule)break;
+      if(!initialized || !(showsMap() || showsDesk()) || isQuick() || page.scope!==scope || displayedRule!==rule)break;
       const row=page.results.find(r=>r.key===key);
       if(!row || row.archived)break;
       tooltips.hide();
       const origin=scope;
       void chatPanel.notes.close(false).then(closed=>{
-        if(!closed || origin!==scope || !showsMap() || displayedRule!==rule || getRow(key)!==row)return;
+        if(!closed || origin!==scope || !(showsMap() || showsDesk()) || displayedRule!==rule || getRow(key)!==row)return;
         const issue=chatPanel.startSide(scope,row);
         if(issue)notice(issue);
       });
@@ -728,7 +953,7 @@ document.addEventListener('click',e=>{
 });
 rows.addEventListener('dblclick',e=>{
   if(e.target instanceof Element && e.target.closest('.map-flag-mark'))return;
-  const node=e.target instanceof Element?e.target.closest<SVGElement>('.map-node'):null;
+  const node=e.target instanceof Element?e.target.closest<SVGElement|HTMLElement>('.map-node,.desk-select'):null;
   if(node?.dataset.key)void open(node.dataset.key);
 });
 document.addEventListener('contextmenu',e=>{
@@ -794,13 +1019,25 @@ document.addEventListener('keydown',e=>{
   }
   if((e.metaKey||e.ctrlKey)&&key.toLowerCase()==='k'){
     e.preventDefault();
-    void chatPanel.focusSearch().then(ok=>{if(ok){query.focus();query.select();}});
+    void chatPanel.focusSearch().then(ok=>{if(ok){if(overlay && !inspector.hidden)closeBrief();query.focus();query.select();}});
     return;
   }
   if((e.metaKey||e.ctrlKey)&&key.toLowerCase()==='r'){e.preventDefault();void refresh(false);return;}
+  if(key==='Tab' && overlay && !inspector.hidden && !inspector.inert && chat.hidden){
+    const stops=Array.from(inspector.querySelectorAll<HTMLElement>('button:enabled,input:enabled,textarea:enabled,select:enabled,summary,[tabindex="0"]'))
+      .filter(n=>n.offsetWidth && !n.closest('[inert]'));
+    if(e.shiftKey && e.target===stops[0]){e.preventDefault();stops.at(-1)?.focus();}
+    else if(!e.shiftKey && e.target===stops.at(-1)){e.preventDefault();stops[0]?.focus();}
+    return;
+  }
   if(key==='Escape'){
     if(chatPanel.escape(e.target)){e.preventDefault();return;}
     if(document.body.classList.contains('show')){document.body.classList.remove('show');el('hamburger').focus();}
+    else if(!inspector.hidden){
+      e.preventDefault();
+      const back=inspector.querySelector<HTMLButtonElement>('[data-brief="back"]');
+      if(back?.offsetWidth)back.click();else closeBrief();
+    }
     else if(rule.text){setQuery('');query.focus();}else{
       const previous=active, inside=rows.contains(document.activeElement);
       active='';markActive(false);
@@ -815,6 +1052,26 @@ document.addEventListener('keydown',e=>{
   }
   const navTarget=e.target===query||e.target===feed||e.target===document.body||(e.target instanceof HTMLElement&&rows.contains(e.target));
   if(!navTarget)return;
+  if(showsDesk() && displayedRule===rule && !e.metaKey && !e.ctrlKey && !e.altKey){
+    const button=e.target instanceof Element?e.target.closest<HTMLButtonElement>('.desk-select'):null;
+    const current=button?.dataset.key || active;
+    if(key==='ArrowDown'||key==='ArrowUp'){
+      const nodes=Array.from(rows.querySelectorAll<HTMLButtonElement>('.desk-select'));
+      const index=nodes.findIndex(n=>n.dataset.key===current);
+      const next=nodes[Math.max(0,Math.min(nodes.length-1,index+(key==='ArrowDown'?1:-1)))];
+      if(next){e.preventDefault();selectDesk(next.dataset.key!,!overlay);}
+    } else if(key==='Enter' && current && (e.target===feed || e.target===query || button)){
+      e.preventDefault();selectDesk(current,true);
+    } else if(button && (key==='ArrowLeft'||key==='ArrowRight')){
+      const toggle=button.parentElement?.querySelector<HTMLButtonElement>('.desk-fold');
+      if(toggle && toggle.getAttribute('aria-expanded')===String(key==='ArrowLeft')){
+        e.preventDefault();toggle.click();
+      } else if(key==='ArrowRight'){
+        e.preventDefault();selectDesk(current,true);inspector.querySelector('button')?.focus();
+      }
+    }
+    return;
+  }
   if(key==='ArrowUp'||key==='ArrowDown'){
     if(displayedRule!==rule){
       e.preventDefault();
@@ -850,6 +1107,7 @@ new ResizeObserver(()=>{
   if(showsMap() && displayedRule===rule)draw();
 }).observe(feed);
 el('lens').innerHTML=ic('search');el('qlens').innerHTML=ic('search');
+sizeDesk();
 el('hamburger').innerHTML=ic('sidebar');el('clearquery').innerHTML=ic('x');
 el('cmd').textContent=mac?'⌘ K':'Ctrl K';
 el('qbottom').innerHTML='<button'+action('close')+'>'+logo+'Code Stack</button><span class="spacer"></span><span class="keyhint"><kbd>↑</kbd><kbd>↓</kbd> Navigate</span><span class="keyhint"><kbd>↵</kbd> Open thread</span>';

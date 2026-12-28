@@ -2,7 +2,11 @@
 
 Find a Claude Code or Codex conversation by project, branch or title and open it in the original desktop app. Code Stack keeps a local index so you can search across both apps without uploading your conversation history.
 
-**New in 0.3.7** · The Map connects Codex sidebar chats to the conversation that created them. Here, the flagged orchestrator has 16 sidebar chats. Select it to highlight them, or choose **Created by** to go up one level.
+**Desk · 0.4.0 local trial** opens on recent work across projects. Select a thread to see its branch, activity and related conversations, or prepare a handover for another agent.
+
+[![Desk with project groups, activity filters and the selected conversation’s details](docs/screenshots/desk.png)](docs/screenshots/desk.png)
+
+**Map** connects Codex sidebar chats to the conversation that created them. Select the flagged orchestrator to highlight its 16 sidebar chats, or choose **Created by** to go up one level.
 
 [![A selected orchestrator in Code Stack with 16 connected sidebar chats and a list of their titles](docs/screenshots/map.png)](docs/screenshots/map.png)
 
@@ -29,11 +33,33 @@ With the caches populated, build and verify the release bundle.
 python3 tool/gate.py --prepare --require-app --release
 ```
 
-The gate ad hoc signs the application and disk image for local use. Open `src-tauri/target/release/bundle/macos/Code Stack.app` directly, or open `src-tauri/target/release/bundle/dmg/Code Stack.dmg` and copy Code Stack to Applications. If the build is on a removable disk, run the copy in Applications on your Mac’s internal drive. These paths assume the default Cargo target directory.
+The gate ad hoc signs the application and disk image for local use. Open the separate trial app at `src-tauri/target/release/bundle/macos/Code Stack.app` directly. On a removable disk, copy the app to a separate folder on your Mac’s internal drive first. Both builds use the name Code Stack. Keep the trial outside Applications to avoid replacing the installed copy. These paths assume the default Cargo target directory.
+
+## Use Desk
+
+Switch between **Desk**, **Projects**, **Threads** and **Map** in the sidebar. **Library** holds recently opened, pinned, archived and hidden items. Search across views and clear the query to return. Save a Desk view to keep its filters and selected tab.
+
+**Recent** groups threads by project and nests recorded child conversations. Expand a group to see beyond its first five rows. **Waiting**, **Working**, **Unread**, **Flags** and **Watches** show matching threads individually, including folded children.
+
+Counts cover up to 10,000 matching threads. Desk checks activity for the newest 48 per app, the selection and watches. The coverage line shows how many have activity or read status. **Waiting** requires an explicit signal. Working and unread counts can include estimates.
+
+Use ↑ and ↓ to select a thread, ← and → to fold or expand children and Return to show details. Tab to **Open in Codex** or **Open in Claude** and press Return to open the thread. Escape returns from Handover to details, then closes details.
+
+### Project notes and Knowledge Factory
+
+For a thread with a project, **Project note** saves locally for the current profiles and exact project membership. If grouping changes, choose a copy of a previous note or start blank. A project discussion follows the ordinary Threads filters regardless of the selected Desk tab. It has its own review step before sending.
+
+On macOS, choose **Connect** under **Knowledge Factory**. Focus the **Vault folder** field and enter the absolute path of the folder containing `Projects` and `Factory`, or drop that folder onto the field to fill it. Choose **Find hubs**, select a hub and click **Link hub** for this project group. **Manage** lets you unlink a project. Switching folders or disconnecting clears all hub links for the current profiles.
+
+**Read summary** displays the hub’s reported update time when available. It shows **Where it stands** and **Current state** from the hub and the matching project section from **Waiting on you**. Vault access is on demand and read-only.
+
+### Prepare a handover
+
+Choose **Handover**, add a next step and record any checks. Optionally include related threads, a flag, the saved note or the linked hub summary. Choose **Review Markdown**, edit the text and use **Copy** to put it on the clipboard. This runs locally without sending a message. Closing details, switching threads or changing the profile, project membership or hub link clears the temporary draft.
 
 ## Find a conversation
 
-In **All projects**, switch between **Projects**, **Threads** and **Map**. The app keeps your filters and sort order and remembers your layout for the current profiles. Search shows matching threads. Clear the query to return to your layout.
+The app keeps your filters and sort order and remembers your last Projects, Threads or Map layout for the current profiles. Search shows matching threads.
 
 **Projects** groups conversations into expandable rows. **Threads** lists them across projects, with the project, app and latest update beside each title. Filtering to one app hides its repeated icon. Hover over a title for the full destination or choose **Thread details** from the row menu. Search results also show the branch when available. For tighter spacing, choose **Appearance → Compact rows**.
 
@@ -49,11 +75,11 @@ In **Threads**, a blue dot and heavier title mean unread. A hollow circle means 
 
 ### Flag a conversation
 
-Right-click a circle in **Map** or a row in **Threads** and choose **Add flag…**. Save with or without a comment. Hover over the red flag to preview your comment, or click it to read, edit or remove it. You can also use the flag button in Map details or the **···** menu in Threads. For a scheduled task, choose an individual run. Flags stay on this computer with the current profiles across restarts and index rebuilds. Comments stay out of provider apps and agent chats.
+Choose **Flag** in Desk details, or right-click a circle in **Map** or a row in **Threads** and choose **Add flag…**. Save with or without a comment. In Map or Threads, hover over the red flag to preview your comment, or click it to read, edit or remove it. You can also use the flag button in Map details or the **···** menu in Threads. For a scheduled task, choose an individual run. Flags stay on this computer with the current profiles across restarts and index rebuilds. Comments stay out of provider apps and agent chats.
 
 ### Watch activity
 
-Hover or focus a circle to see its full title and activity. A dashed ring indicates work in progress. A check stays for ten minutes after a confirmed finish. The blue unread dot follows read status independently. A scheduled task shows activity for its latest listed run. Select **Watch** in the details of a conversation or an individual run to keep its full title and state at the bottom of the Map across ranges and filters. Code Stack can notify you when a watched turn finishes while you’re in another view or app. Watches apply to this session, up to 24 conversations, and clear when you change profiles or clear the cache.
+Hover or focus a circle to see its full title and activity. A dashed ring indicates work in progress. A check stays for ten minutes after a confirmed finish. The blue unread dot follows read status independently. A scheduled task shows activity for its latest listed run. Select **Watch** in Desk or Map details, including for an individual run. The Map keeps watched titles and states at the bottom across ranges and filters. Code Stack can notify you when a watched turn finishes while you’re in another view or app. Watches apply to this session, up to 24 conversations, and clear when you change profiles or clear the cache.
 
 Activity uses local metadata. Codex reports lifecycle event types and may provide a scoped read receipt. Incomplete, compressed or stale records can leave status unavailable. Claude activity uses paired session markers. Code Stack must observe the completed-turn counter advance to confirm a finish. The last focus time can suggest an unread result, shown as **Possibly unread**. Hovering or focusing a circle leaves the provider’s read state untouched. While Code Stack is open in the background, a watched finish can trigger a generic notification on macOS or request attention on Windows. Select a watched title when its circle or scheduled task is visible to find it on the Map.
 
@@ -71,8 +97,8 @@ Browse expandable projects or search by project, path, title, branch, alias or t
 | Refresh the index | ⌘R |
 | Toggle Quick Launch while Code Stack has focus | ⌥Space |
 | Move through conversations | ↑ or ↓ |
-| Open the selected conversation | Return |
-| Clear search or dismiss Quick Launch | Escape |
+| Show Desk details or open a conversation in other views | Return |
+| Back from Handover, close details, clear search or dismiss Quick Launch | Escape |
 
 Closing the last window quits Code Stack. To open Quick Launch on its own, run the bundle executable with `--quick-launch`. Escape exits that standalone launch.
 
@@ -104,7 +130,7 @@ Code Stack reads provider metadata for verified local profiles and writes only t
 
 On macOS, automatic scans skip project-folder and Codex conversation-file checks under `/Volumes`, including paths that reach it through symlinks. **Source status** counts skipped Codex conversation-file checks. If automatic grouping lacks a verified project folder on an external volume, use **Link projects…** from the project menu. Explicitly opening a conversation on an external drive can still show a macOS permission dialog. Existing macOS permissions apply.
 
-On macOS, Code Stack stores `metadata-v1.sqlite` and `preferences-v1.sqlite`, alongside the separate `chats-v1.sqlite` for Code Stack chat history, under `~/Library/Application Support/local.codestack.dashboard/`. Chat history stores successful user and assistant messages, including which provider answered. An attachment marker records when workspace context was sent. The attached summary itself is discarded. Index maintenance leaves settings and chat history intact.
+On macOS, the trial uses `~/Library/Application Support/local.codestack.desk/` for `metadata-v1.sqlite`, `preferences-v1.sqlite` and the separate `chats-v1.sqlite` for Code Stack chat history. It starts fresh without migration. The older app keeps its settings and history under `local.codestack.dashboard`. Chat history stores successful user and assistant messages, including which provider answered. An attachment marker records when workspace context was sent. The attached summary itself is discarded. Index maintenance leaves settings and chat history intact.
 
 - **Refresh** updates the index from available sources.
 - **Rebuild index** rereads and reindexes the metadata for the available profiles.
@@ -118,6 +144,7 @@ On macOS, Code Stack stores `metadata-v1.sqlite` and `preferences-v1.sqlite`, al
 - [Implementation and testing](Plans/004-implementation.md)
 - [Agent chat](Plans/005-agent-chat.md)
 - [Map activity and watching](Plans/006-map-view.md)
+- [Desk](Plans/009-desk.md)
 - [Contributor guide for coding agents](AGENTS.md)
 
 ## Worktrees
