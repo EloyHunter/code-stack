@@ -19,6 +19,37 @@ const row = (key, projectKey='p1', extra={}) => ({key, title:'Title '+key, proje
 const page = (results, links=[], faded=[], extra={}) => ({projects:[], results, total:results.length-faded.length,
   choices:[], sections:[], sources:[], scope:'', map:{links,schedules:[],faded,omittedConnected:0,...extra}});
 
+test('Map and Threads offer a keyboard-accessible project note separate from opening a thread', () => {
+  const item = row('conversation', 'p1', {project:'Orbit & Co'});
+  const thread = ui.thread(item,'threads','',false);
+  assert.match(thread,/data-action="open" data-key="conversation"/);
+  for (const html of [thread, ui.mapView(page([item]),900)]) {
+    const buttons = [...html.matchAll(/<button\b[^>]*>/g)].map(m => m[0]);
+    const notes = buttons.filter(b => b.includes('aria-label="Open project note for Orbit &amp; Co"'));
+    assert.equal(notes.length,1);
+    assert.match(notes[0],/data-action="project-note" data-key="p1"/);
+    assert.doesNotMatch(notes[0],/disabled|tabindex="-1"/);
+    assert.doesNotMatch(html,/<button\b(?:(?!<\/button>)[\s\S])*?<button\b/);
+  }
+});
+
+test('note badges follow membership, distinguish duplicate rows and disable unresolved projects', () => {
+  const items = [row('a'),row('b'),row('c','p2',{project:'Project p1'}),row('d','unknown',{project:'Unfiled'})];
+  const view = {...page(items), notes:{p1:'group1',p2:'group2'}, noted:['group1']};
+  const html = ui.mapView(view,800);
+  assert.equal(html.match(/class="project-note-button saved"/g).length,1);
+  assert.equal(html.match(/data-action="project-note"/g).length,3);
+  assert.match(html,/data-key="unknown"[^>]+disabled/);
+  const render = item => ui.thread(item,'threads','',false,0,{},view);
+  for(const item of items.slice(0,2))assert.match(render(item),/project-note-button saved/);
+  assert.match(render(items[1]),/data-origin="b"/);
+  assert.doesNotMatch(render(items[2]),/project-note-button saved/);
+  assert.match(render(items[3]),/data-key="unknown"[^>]+disabled/);
+  const rerendered = items.map(t=>({dataset:{key:t.projectKey,origin:t.key}}));
+  assert.equal(ui.findNoteButton(rerendered,'p1','b'),rerendered[1]);
+  assert.equal(ui.findNoteButton(rerendered,'p1','gone'),undefined);
+});
+
 test('the map layout and its range are remembered with the profile and stay apart from search', () => {
   const prefs = ui.readPrefs('{"browseLayout":"map","mapRange":"yesterday"}',false);
   assert.equal(prefs.browseLayout,'map');

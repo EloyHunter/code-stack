@@ -182,6 +182,638 @@ test('ordinary browse offers one Last activity order and search still offers Rel
   assert.deepEqual(ui.sortOptions({...rule, mode:'recent'}).map(o => o.name), ['Last opened', 'Last activity', 'Name']);
 });
 
+const noteTarget = {scope:'profile',key:'p',membership:'members'};
+const readNote = (text='',revision=0) => ({note:{text,revision,id:revision?'saved':'',updated:revision},choices:[],version:''});
+
+test('opening a project prepares local context and waits for review before one explicit Send', async () => {
+  const calls=[];
+  const invoke=async (command,args)=>{
+    calls.push({command,args});
+    if(command==='project_note')return readNote('Verify the export',2);
+    if(command==='project_preview')return {token:'reviewed',context:'Verify the export',total:0,threads:[],blocked:false};
+    if(command==='project_review')return 'approved';
+    if(command==='project_send')return {answer:'Check the export.'};
+    throw new Error('Unexpected command');
+  };
+  const editor=new ui.NoteEditor(noteTarget,invoke,()=>{});
+  await editor.load();
+  const discussion=new ui.ProjectDiscussion(editor,invoke,()=>{});
+  await discussion.open({...ui.defaultRule(),mode:'map',range:'today'});
+  discussion.draft='What should I check?';
+  assert.equal(discussion.preview.context,'Verify the export');
+  assert.deepEqual(calls.map(c=>c.command),['project_note','project_preview']);
+  assert.equal(discussion.canSend,false);
+  await discussion.review();
+  await discussion.send();
+  const sent=calls.filter(c=>c.command==='project_send');
+  assert.equal(sent.length,1);
+  assert.deepEqual(sent[0].args.target,noteTarget);
+  assert.equal(sent[0].args.token,'reviewed');
+  assert.equal(sent[0].args.request,'approved');
+  assert.deepEqual(calls.find(c=>c.command==='project_review').args,{token:'reviewed',text:'What should I check?'});
+});
+
+async function projectSession(provider, target=noteTarget, initial='Local note') {
+  const calls=[];
+  let revision=initial?1:0, text=initial, match='one', blocked=false, fail=false, pause, write;
+  let loseAck=false, failRead=false;
+  const invoke=async (command,args)=>{
+    calls.push({command,args:structuredClone(args)});
+    if(command==='project_note'){
+      if(args.edit){
+        if(write){const wait=write;write=undefined;await wait;}
+        if(args.edit.id!==(revision?'saved':'') || args.edit.revision!==revision)throw 'Stale revision';
+        text=args.edit.text;
+        revision++;
+        if(loseAck){loseAck=false;throw new Error('lost save confirmation');}
+      }else if(failRead){
+        failRead=false;
+        throw new Error('lost read');
+      }
+      return readNote(text,revision);
+    }
+    if(command==='project_preview'){
+      const {data}=args;
+      const scope=[target.key,match,data.query.range,data.agent].join('/');
+      const reset=!!data.scope && data.scope!==scope;
+      const prefix=JSON.stringify([text,reset?{}:data.evidence,reset?[]:data.history]);
+      const result={token:prefix+scope,scope,reset,context:prefix,noteId:revision?'saved':'',revision,total:1,threads:[{handle:match}],blocked};
+      if(fail){fail=false;throw new Error('transient');}
+      if(pause){const wait=pause;pause=undefined;await wait;}
+      return result;
+    }
+    if(command==='project_review')return String(calls.length);
+    if(command==='project_send')return provider(args);
+    if(command==='chat_cancel')return;
+    throw Error('unexpected fake command');
+  };
+  const editor=new ui.NoteEditor(target,invoke,()=>{});
+  await editor.load();
+  const session=new ui.ProjectDiscussion(editor,invoke,()=>{});
+  const query={...ui.defaultRule(),mode:'map',range:'today'};
+  await session.open(query);
+  return {editor,session,query,calls,replaceMatch(){match='two';},block(){blocked=true;},
+    delayWrite(promise){write=promise;},external(value){text=value;revision++;},
+    loseConfirmation(andRead=false){loseAck=true;failRead=andRead;},
+    failNext(){fail=true;},pauseNext(promise){pause=promise;}};
+}
+
+test('a proposed project note waits for Apply and Undo writes back the original at the new revision',async()=>{
+  const proposal='Verify the export with two accounts.';
+  const {session,editor,calls}=await projectSession(()=>({answer:'Try a second account.',proposal}));
+  const writes=()=>calls.filter(c=>c.command==='project_note' && c.args.edit).map(c=>c.args);
+  session.draft='Suggest a note update.';
+  await session.review();
+  await session.send();
+  assert.equal(session.proposal?.text,proposal);
+  assert.equal(editor.draft,'Local note');
+  assert.deepEqual(writes(),[]);
+  await session.apply();
+  assert.equal(editor.draft,proposal);
+  await session.undo();
+  assert.equal(editor.draft,'Local note');
+  assert.deepEqual(writes(),[
+    {target:noteTarget,edit:{kind:'save',id:'saved',revision:1,text:proposal}},
+    {target:noteTarget,edit:{kind:'save',id:'saved',revision:2,text:'Local note'}},
+  ]);
+  assert.equal(calls.filter(c=>c.command==='project_send').length,1);
+});
+
+const proposedNote='<img onerror=bad>\nSecond line\n';
+async function suggestion(initial='Local note',proposal=proposedNote) {
+  const app=await projectSession(()=>({answer:'Suggestion ready.',proposal}),noteTarget,initial);
+  app.session.draft='Suggest a note change.';
+  await app.session.review();
+  await app.session.send();
+  return app;
+}
+const edits=calls=>calls.filter(c=>c.command==='project_note' && c.args.edit).map(c=>c.args.edit);
+
+test('blank and multiline notes round-trip exactly, including a new note identity on first Apply',async()=>{
+  for(const [original,next] of [['',proposedNote],[proposedNote,'']]){
+    const {session,editor,calls}=await suggestion(original,next);
+    assert.equal(session.proposal.base.text,original);
+    assert.equal(session.proposal.text,next);
+    await session.apply();
+    assert.equal(editor.draft,next);
+    assert.equal(JSON.parse(session.preview.context)[0],next);
+    await session.undo();
+    assert.equal(editor.draft,original);
+    assert.equal(edits(calls)[0].id,original?'saved':'');
+    assert.equal(edits(calls)[1].id,'saved');
+    assert.equal(session.noteChange,undefined);
+    assert.equal(calls.filter(c=>c.command==='project_send').length,1);
+  }
+});
+
+test('discarded, malformed and out-of-scope suggestions never become edits or request history',async()=>{
+  for(const action of ['discard','malformed','scope','provider','filter']){
+    const app=action==='malformed' ? await projectSession(()=>({answer:'NOTE_UPDATE broken',localOnly:true})) : await suggestion();
+    const {session,calls,query}=app;
+    if(action==='malformed'){
+      session.draft='Suggest an edit.';
+      await session.review();
+      await session.send();
+      assert.equal(session.history[0].answer,'NOTE_UPDATE broken');
+    }else{
+      assert.equal(session.proposal.text,proposedNote);
+      if(action==='discard')session.discard();
+      if(action==='scope'){app.replaceMatch();await session.refresh();}
+      if(action==='provider')await session.open(query,'opus');
+      if(action==='filter')await session.open({...query,range:'week'});
+    }
+    assert.equal(session.noteChange,undefined);
+    await session.apply();
+    await session.undo();
+    assert.deepEqual(edits(calls),[]);
+    session.draft='Next question.';
+    await session.review();
+    await session.send();
+    const history=calls.filter(c=>c.command==='project_send').at(-1).args.data.history;
+    assert.deepEqual(history,[]);
+    assert.doesNotMatch(JSON.stringify(calls),/onerror|NOTE_UPDATE/);
+  }
+});
+
+test('discarding another suggestion keeps one Undo, limited to the applied revision and scope',async()=>{
+  for(const later of ['undo','edit','scope']){
+    const app=await projectSession(({text})=>({answer:'Echo '+text+' in other words.',proposal:text+'\nNew'}));
+    const {session,editor,calls}=app;
+    for(const question of ['First','Second']){
+      session.draft=question;
+      await session.review();
+      await session.send();
+      if(question==='First')await session.apply();
+    }
+    assert.equal(session.proposal.text,'Second\nNew');
+    session.discard();
+    assert.equal(session.noteChange.undo,true);
+    assert.equal(session.noteChange.text,'Local note');
+    assert.deepEqual(calls.filter(c=>c.command==='project_send').map(c=>c.args.data.history),[[],[]]);
+    assert.doesNotMatch(session.prompt,/Echo|Second/);
+    if(later==='edit'){
+      editor.type('More recent');
+      await editor.flush();
+      await session.refresh();
+      assert.equal(session.canReplace,false);
+    }
+    if(later==='scope'){
+      app.replaceMatch();
+      await session.refresh();
+      assert.equal(session.noteChange,undefined);
+    }
+    await session.undo();
+    assert.equal(editor.draft,later==='undo'?'Local note':later==='edit'?'More recent':'First\nNew');
+  }
+});
+
+test('lost Apply and Undo confirmations verify the exact saved revision without a second write',async()=>{
+  for(const initial of ['','Local note']){
+    const {session,editor,calls,loseConfirmation}=await suggestion(initial);
+    for(const action of ['apply','undo']){
+      const before=calls.length, change=session.noteChange;
+      loseConfirmation();
+      await session[action]();
+      const notes=calls.slice(before).filter(c=>c.command==='project_note');
+      assert.equal(notes.length,2);
+      assert.deepEqual(notes[1].args,{target:noteTarget,edit:null});
+      assert.equal(editor.note.revision,change.base.revision+1);
+      assert.equal(editor.draft,change.text);
+      assert.equal(editor.dirty,false);
+      assert.equal(await editor.flushForExit(),true);
+      assert.equal(session.noteChange?.undo,action==='apply'?true:undefined);
+    }
+    assert.equal(editor.draft,initial);
+    assert.equal(edits(calls).length,2);
+    assert.equal(calls.filter(c=>c.command==='project_send').length,1);
+  }
+});
+
+test('uncertain Apply and Undo block close and autosave until a read succeeds, preserving concurrent typing',async()=>{
+  for(const action of ['apply','undo'])for(const typing of [false,true]){
+    const app=await suggestion();
+    const {session,editor,calls}=app;
+    if(action==='undo')await session.apply();
+    const wait=deferred(), change=session.noteChange;
+    app.loseConfirmation(true);
+    app.delayWrite(wait.promise);
+    const writing=session[action]();
+    if(typing)editor.type('Still typing');
+    wait.resolve();
+    await writing;
+    assert.ok(editor.needsCheck && editor.error && editor.dirty);
+    assert.equal(editor.draft,typing?'Still typing':change.base.text);
+    assert.equal(await editor.flushForExit(),false);
+    assert.equal(await editor.flush(),false);
+    session.discard();
+    assert.equal(session.noteChange,change);
+    assert.equal(session.canReplace,false);
+    assert.equal(session.ready,false);
+    if(typing)editor.type('Latest typing');
+    await session.recheck();
+    assert.equal(editor.needsCheck,false);
+    assert.equal(editor.note.text,change.text);
+    assert.equal(editor.draft,typing?'Latest typing':change.text);
+    assert.equal(editor.comparing,typing);
+    assert.equal(await editor.flushForExit(),!typing);
+    assert.equal(session.noteChange?.undo,action==='apply'?true:undefined);
+    assert.equal(edits(calls).length,action==='apply'?1:2);
+    assert.equal(calls.filter(c=>c.command==='project_send').length,1);
+  }
+});
+
+test('matching replacement text on a newer revision cannot confirm a lost write',async()=>{
+  const {session,editor,loseConfirmation,external,calls}=await suggestion();
+  loseConfirmation(true);
+  await session.apply();
+  external(proposedNote);
+  await session.recheck();
+  assert.equal(editor.note.revision,3);
+  assert.equal(editor.comparing,true);
+  assert.equal(editor.draft,'Local note');
+  assert.equal(session.proposal.text,proposedNote);
+  assert.equal(session.canReplace,false);
+  await session.undo();
+  assert.equal(edits(calls).length,1);
+});
+
+test('typing during a reply keeps the reviewed original and the proposal for manual reconciliation',async()=>{
+  const reply=deferred(),sent=deferred();
+  const {session,editor,calls}=await projectSession(()=>{sent.resolve();return reply.promise;});
+  session.draft='Update?';
+  await session.review();
+  const pending=session.send();
+  await sent.promise;
+  editor.type('Newer local note');
+  await editor.flush();
+  reply.resolve({answer:'Suggestion',proposal:proposedNote});
+  await pending;
+  assert.equal(session.proposal.base.text,'Local note');
+  assert.equal(session.proposal.text,proposedNote);
+  assert.equal(session.canReplace,false);
+  await session.apply();
+  assert.equal(editor.draft,'Newer local note');
+  assert.deepEqual(edits(calls).map(e=>e.text),['Newer local note']);
+});
+
+test('typing during Apply and Undo survives the write, blocks close and requires an explicit choice',async()=>{
+  for(const action of ['apply','undo']){
+    const {session,editor,calls,delayWrite}=await suggestion();
+    if(action==='undo')await session.apply();
+    const wait=deferred();
+    delayWrite(wait.promise);
+    const writing=session[action]();
+    const exiting=editor.flushForExit();
+    editor.type('Still editing');
+    await session[action]();
+    wait.resolve();
+    await writing;
+    assert.equal(await exiting,false);
+    assert.equal(editor.draft,'Still editing');
+    assert.equal(editor.note.text,action==='apply'?proposedNote:'Local note');
+    assert.equal(editor.comparing,true);
+    assert.equal(await editor.flush(),false);
+    assert.equal(edits(calls).length,action==='apply'?1:2);
+    assert.equal(calls.filter(c=>c.command==='project_send').length,1);
+  }
+});
+
+test('a change of scope during Apply refreshes the saved note without carrying Undo or the reply across',async()=>{
+  const {session,editor,calls,delayWrite,query}=await suggestion();
+  const wait=deferred();
+  delayWrite(wait.promise);
+  const applying=session.apply();
+  await session.open({...query,range:'week'});
+  wait.resolve();
+  await applying;
+  assert.equal(session.noteChange,undefined);
+  assert.equal(session.history.length,0);
+  assert.equal(editor.draft,proposedNote);
+  assert.equal(session.staleNote,false);
+  await session.undo();
+  assert.equal(edits(calls).length,1);
+});
+
+test('a failed Apply with concurrent typing preserves the draft and proposal for comparison',async()=>{
+  const {session,editor,calls,delayWrite}=await suggestion();
+  const wait=deferred();
+  delayWrite(wait.promise);
+  const applying=session.apply();
+  editor.type('Typed while waiting');
+  wait.reject(new Error('offline'));
+  await applying;
+  assert.equal(await editor.flushForExit(),false);
+  assert.equal(editor.draft,'Typed while waiting');
+  assert.equal(session.proposal.text,proposedNote);
+  assert.equal(session.canReplace,false);
+  await editor.load(undefined,editor.draft);
+  assert.equal(editor.note.text,'Local note');
+  assert.equal(editor.comparing,true);
+  assert.equal(edits(calls).length,1);
+});
+
+test('failed changes can retry, but external revisions invalidate both Apply and Undo',async()=>{
+  for(const action of ['apply','undo']){
+    const app=await suggestion();
+    const {editor,session,calls}=app;
+    if(action==='undo')await session.apply();
+    const expected=session.noteChange;
+    const failed=deferred();
+    app.delayWrite(failed.promise);
+    const writing=session[action]();
+    failed.reject(new Error('offline'));
+    await writing;
+    assert.equal(session.noteChange,expected);
+    assert.equal(editor.draft,expected.base.text);
+    assert.equal(session.canReplace,true);
+    app.external('External save');
+    await session[action]();
+    assert.equal(session.canReplace,false);
+    assert.equal(editor.note.text,'External save');
+    assert.equal(editor.draft,expected.base.text);
+    assert.equal(editor.comparing,true);
+    assert.equal(await editor.flushForExit(),false);
+    editor.comparing=false;
+    editor.type(editor.note.text);
+    await session.refresh();
+    assert.equal(session.noteChange,expected);
+    assert.equal(session.canReplace,false);
+    const attempts=edits(calls).length;
+    await session[action]();
+    assert.equal(edits(calls).length,attempts);
+    assert.equal(editor.draft,'External save');
+    assert.equal(calls.filter(c=>c.command==='project_send').length,1);
+  }
+});
+
+test('a paid reply survives a failed preview but is hidden until the same scope is verified',async()=>{
+  for(const changed of [false,true]){
+    const app=await projectSession(()=>({answer:'Keep the successful reply'}));
+    const {session,calls}=app;
+    session.draft='Do the checks pass?';
+    await session.review();
+    app.failNext();
+    await session.send();
+    assert.equal(session.history.length,0);
+    assert.equal(session.preview,undefined);
+    assert.equal(session.canSend,false);
+    await session.send();
+    if(changed)app.replaceMatch();
+    await session.refresh();
+    assert.equal(session.history.length,changed?0:1);
+    if(changed)assert.doesNotMatch(session.prompt,/successful reply/);
+    else assert.equal(session.history[0].answer,'Keep the successful reply');
+    assert.equal(calls.filter(c=>c.command==='project_send').length,1);
+    session.draft='Unsent question';
+    app.failNext();
+    await session.refresh();
+    await session.refresh();
+    assert.equal(session.draft,'Unsent question');
+    assert.equal(session.canSend,false);
+  }
+});
+
+test('a completed autosave supersedes an older in-flight preview without reusing its review',async()=>{
+  const app=await projectSession(()=>({answer:'unused'}));
+  const {session,editor,calls}=app;
+  session.draft='Review?';
+  await session.review();
+  assert.equal(session.canSend,true);
+  const delayed=deferred();
+  app.pauseNext(delayed.promise);
+  const earlier=session.refresh();
+  editor.type('Second revision');
+  await editor.flush();
+  session.noteChanged();
+  editor.type('Third revision');
+  await editor.flush();
+  session.noteChanged();
+  delayed.resolve();
+  await earlier;
+  assert.match(session.prompt,/Third revision/);
+  assert.equal(session.staleNote,false);
+  assert.equal(session.canSend,false);
+  assert.equal(calls.filter(c=>c.command==='project_preview').length,3);
+  assert.equal(calls.some(c=>c.command==='project_send'),false);
+});
+
+test('extractive reports need review, stay local until included, and can be removed',async()=>{
+  const {session,calls}=await projectSession(()=>({answer:'A reported result'}));
+  const raw='Private background. The export passed. Separate confidential detail.';
+  assert.throws(()=>ui.outcomeSummary('This passed.'));
+  assert.throws(()=>ui.outcomeSummary('The export passed. '+'é'.repeat(6000)));
+  assert.throws(()=>ui.outcomeSummary('Question only. More questions.'));
+  session.summarize('unknown',raw);
+  assert.equal(session.candidate,undefined);
+  session.summarize('one',raw);
+  assert.deepEqual(session.candidate,{handle:'one',text:'The export passed.'});
+  assert.doesNotMatch(JSON.stringify(calls),/export passed/);
+  assert.equal(session.evidence.size,0);
+  await session.include('one',true);
+  assert.match(session.preview.context,/The export passed/);
+  session.draft='Check?';
+  await session.review();
+  session.draft='Changed question';
+  await session.send();
+  assert.equal(calls.some(c=>c.command==='project_send'),false);
+  await session.review();
+  await session.send();
+  assert.equal(calls.filter(c=>c.command==='project_send').length,1);
+  assert.deepEqual(calls.find(c=>c.command==='project_send').args.data.evidence,{one:'The export passed.'});
+  assert.doesNotMatch(JSON.stringify(calls),/Private background|confidential detail/);
+  assert.equal(session.history.length,1);
+  await session.include('one',false);
+  assert.doesNotMatch(session.preview.context,/export passed|reported result/);
+  assert.equal(session.history.length,0);
+});
+
+test('Stop and changes of project, provider, filters or refreshed matches discard late replies', async()=>{
+  for(const action of ['stop','project','provider','filter','refresh']){
+    const sent=deferred(),reply=deferred();
+    const {session,query,calls,replaceMatch}=await projectSession(()=>{sent.resolve();return reply.promise;});
+    session.summarize('one','Background. Check passed.');
+    await session.include('one',true);
+    session.draft='Progress?';
+    await session.review();
+    const pending=session.send();
+    await sent.promise;
+    if(action==='stop')session.stop();
+    if(action==='project')session.dispose();
+    if(action==='provider')await session.open(query,'opus');
+    if(action==='filter')await session.open({...query,range:'week'});
+    if(action==='refresh'){replaceMatch();await session.refresh();}
+    reply.resolve({answer:'Stale answer',proposal:proposedNote});
+    await pending;
+    assert.equal(calls.filter(c=>c.command==='chat_cancel').length,1);
+    assert.equal(session.noteChange,undefined);
+    assert.equal(session.history.length,0);
+    assert.equal(session.canSend,false);
+    if(action!=='stop')assert.equal(session.evidence.size,0);
+    if(action==='project'){
+      const next=await projectSession(()=>({answer:'new'}),{...noteTarget,key:'other',membership:'other'});
+      assert.equal(next.session.history.length,0);
+      assert.equal(next.session.draft,'');
+    }
+  }
+});
+
+test('an edit after review, an oversized question and blocked coverage all require a new review', async()=>{
+  const {session,editor,calls,block}=await projectSession(()=>({answer:'unused'}));
+  session.draft='Review?';
+  await session.review();
+  editor.type('New local note');
+  await editor.flush();
+  await session.send();
+  assert.equal(session.staleNote,true);
+  await session.refresh();
+  assert.match(session.prompt,/New local note/);
+  assert.equal(session.canSend,false);
+  session.draft='é'.repeat(8001);
+  await session.review();
+  assert.equal(session.canSend,false);
+  session.draft='Short';
+  block();
+  await session.refresh();
+  await session.review();
+  await session.send();
+  assert.equal(calls.some(c=>c.command==='project_send'),false);
+});
+
+test('offline edits flush in order, including typing while a write is pending, without calling an agent', async () => {
+  const calls=[];
+  let release;
+  const block=new Promise(resolve=>{release=resolve;});
+  const editor=new ui.NoteEditor(noteTarget,async (command,{target,edit})=>{
+    calls.push({command,target,edit});
+    if(!edit)return readNote();
+    if(!edit.revision)await block;
+    return readNote(edit.text,edit.revision+1);
+  },()=>{});
+  await editor.load();
+  editor.type('first');
+  const flushing=editor.flush();
+  editor.type('first plus more');
+  assert.equal(editor.flush(),flushing);
+  assert.equal(calls.length,2);
+  release();
+  assert.equal(await flushing,true);
+  assert.equal(editor.draft,'first plus more');
+  assert.equal(editor.dirty,false);
+  assert.equal(editor.note.revision,2);
+  assert.deepEqual(calls.map(c=>c.edit?.revision),[undefined,0,1]);
+  assert.ok(calls.every(c=>c.command==='project_note' && c.target===noteTarget));
+});
+
+test('a failed autosave leaves the draft intact for a retry or explicit comparison', async () => {
+  let fail=true, writes=0;
+  const editor=new ui.NoteEditor(noteTarget,async (_command,{edit})=>{
+    if(!edit)return readNote('saved',1);
+    writes++;
+    if(fail)throw new Error('synthetic command failure');
+    return readNote(edit.text,edit.revision+1);
+  },()=>{});
+  await editor.load();
+  editor.type('draft');
+  await new Promise(resolve=>setTimeout(resolve,500));
+  assert.equal(writes,1);
+  assert.equal(editor.draft,'draft');
+  assert.equal(editor.note.text,'saved');
+  assert.ok(editor.error && editor.dirty);
+  fail=false;
+  assert.equal(await editor.flush(),true);
+  assert.equal(editor.note.text,'draft');
+  assert.equal(editor.error,'');
+  await editor.load(undefined,'recovered');
+  assert.ok(editor.comparing);
+  assert.equal(await editor.flush(),false);
+  assert.equal(writes,2);
+  assert.equal(editor.draft,'recovered');
+  assert.equal(editor.note.text,'saved');
+});
+
+test('parked drafts remain copyable after a split, isolated to their profile and never auto-attached', async () => {
+  const drafts=new ui.NoteDrafts();
+  drafts.park(noteTarget,'Orbit','old draft');
+  drafts.park({...noteTarget,scope:'other'},'Orbit','other account');
+  const split={...noteTarget,membership:'split'};
+  const editor=new ui.NoteEditor(split,async()=>readNote('current',4),()=>{});
+  await editor.load();
+  assert.equal(editor.draft,'current');
+  assert.equal(editor.dirty,false);
+  assert.deepEqual(drafts.list(split.scope).map(d=>d.text),['old draft']);
+  drafts.saved(split,'old draft');
+  assert.equal(drafts.list(noteTarget.scope).length,1);
+  drafts.saved(noteTarget,'old draft');
+  assert.equal(drafts.list(noteTarget.scope).length,0);
+  assert.equal(drafts.list('other')[0].text,'other account');
+});
+
+test('native close waits for the current text and never accepts an uncertain revert after failure', async () => {
+  for(const latest of ['updated','original']) {
+    let reject, writes=0, failed=false;
+    const pending=new Promise((_resolve,fail)=>{reject=fail;});
+    const editor=new ui.NoteEditor(noteTarget,async (_command,{edit})=>{
+      if(!edit){
+        if(failed)throw new Error('failed comparison');
+        return readNote('original',1);
+      }
+      if(++writes===1)return pending;
+      return readNote(edit.text,2);
+    },()=>{});
+    await editor.load();
+    editor.type('earlier');
+    void editor.flush();
+    editor.type(latest);
+    const exiting=editor.flushForExit();
+    reject(new Error('lost response'));
+    assert.equal(await exiting,false);
+    assert.ok(editor.dirty && editor.error);
+    assert.equal(editor.draft,latest);
+    assert.equal(await editor.flushForExit(),false);
+    assert.equal(writes,1);
+    failed=true;
+    await editor.load(undefined,editor.draft);
+    assert.equal(editor.draft,latest);
+    assert.equal(await editor.flush(),true);
+    assert.equal(editor.note.text,latest);
+    assert.equal(editor.dirty,false);
+    assert.equal(await editor.flushForExit(),true);
+    assert.equal(writes,2);
+  }
+});
+
+test('native quit drains a pending autosave and the edit made during it', async () => {
+  let release;
+  const pending=new Promise(resolve=>{release=resolve;});
+  const writes=[];
+  const editor=new ui.NoteEditor(noteTarget,async (_command,{edit})=>{
+    if(!edit)return readNote();
+    writes.push(edit.text);
+    if(!edit.revision)await pending;
+    return readNote(edit.text,edit.revision+1);
+  },()=>{});
+  await editor.load();
+  editor.type('first');
+  const exiting=editor.flushForExit();
+  editor.type('last');
+  release();
+  assert.equal(await exiting,true);
+  assert.deepEqual(writes,['first','last']);
+  assert.equal(editor.note.text,'last');
+});
+
+test('discarding an old profile prevents its in-flight load from replacing the new editor', async () => {
+  let finish;
+  const waiting=new Promise(resolve=>{finish=resolve;});
+  const old=new ui.NoteEditor(noteTarget,()=>waiting,()=>{});
+  const pending=old.load();
+  old.dispose();
+  finish(readNote('old profile',1));
+  await pending;
+  assert.equal(old.note,null);
+  assert.equal(old.draft,'');
+});
+
 test('agent panel preferences migrate and clamp while retaining organization and views', () => {
   const prefs = ui.readPrefs(JSON.stringify({agentWidth:9999, agentOpen:true, org:{hidden:['hidden-fixture']}, views:[]}), false);
   assert.equal(prefs.agentWidth, 560);

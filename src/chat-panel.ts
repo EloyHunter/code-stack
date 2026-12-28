@@ -4,15 +4,18 @@ import { chatWidth } from './model';
 import { conversation, destination, historyView, iconButton, mark } from './chat-view';
 import { escapeHtml as esc } from './helpers.mjs';
 import { ic } from './icons';
+import { createProjectPanel } from './project-panel';
+import type { NoteTarget } from './project-note';
 import type { Prefs, Row } from './model';
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const overlay = window.matchMedia('(max-width: 1150px)');
 
-export function createChatPanel(getPrefs: () => Prefs, save: () => void, reloadProfile: () => Promise<void>) {
+export function createChatPanel(getPrefs: () => Prefs, save: () => void, reloadProfile: () => Promise<void>,
+                                savedNote: (target: NoteTarget, filled: boolean) => void) {
   const panel = byId('agent-panel'), toggle = byId<HTMLButtonElement>('agent-toggle'), shade = byId('agent-shade');
   panel.innerHTML = '<div id="chat-resizer" tabindex="0" role="separator" aria-label="Agent panel width" aria-orientation="vertical" aria-controls="agent-panel" aria-valuemin="320" aria-valuemax="560"></div>' +
-    '<div class="chat-header"><span class="chat-heading-icon">' + ic('agent') + '</span><h2>Agent chat</h2><div class="chat-actions">' +
+    '<div id="ordinary-agent"><div class="chat-header"><span class="chat-heading-icon">' + ic('agent') + '</span><h2>Agent chat</h2><div class="chat-actions">' +
     iconButton('history', 'clock', 'Chat history') + iconButton('new', 'plus', 'New chat') + iconButton('close', 'closepanel', 'Close agent chat') + '</div></div>' +
     '<div id="chat-models" class="chat-models" role="group" aria-label="Agent for this chat"></div>' +
     '<div id="chat-model-field" class="chat-model-field"><label for="chat-model">Model</label>' +
@@ -28,13 +31,27 @@ export function createChatPanel(getPrefs: () => Prefs, save: () => void, reloadP
     '<div class="chat-compose"><textarea id="chat-input" rows="2" maxlength="16000" aria-label="Chat message" aria-describedby="chat-destination"></textarea>' +
     '<div class="chat-compose-bar"><button data-chat="attach" id="chat-attach" aria-controls="chat-attachment" title="Preview and attach workspace overview">' +
     ic('layers') + 'Workspace</button><span id="chat-length"></span><button id="chat-send" data-chat="send" class="chat-send"></button></div></div>' +
-    '<p id="chat-destination" class="chat-destination"></p></footer>';
+    '<p id="chat-destination" class="chat-destination"></p></footer></div><div id="project-panel" hidden></div>';
   toggle.innerHTML = ic('agent') + '<span>Agent</span>';
   const input = byId<HTMLTextAreaElement>('chat-input'), scroll = byId('chat-scroll'), send = byId<HTMLButtonElement>('chat-send');
   const attach = byId<HTMLButtonElement>('chat-attach'), resizer = byId('chat-resizer');
   const picker = byId<HTMLSelectElement>('chat-model');
   const refreshModels = panel.querySelector<HTMLButtonElement>('[data-chat="refresh-models"]')!;
   const chat = new ChatSession(invoke, () => getPrefs().org, draw);
+  // Keep the Agent draft, history and pending work mounted but separate.
+  const ordinary = byId('ordinary-agent'), project = byId('project-panel');
+  const notes = createProjectPanel(project, open => {
+    if (open && !ordinary.hidden && !panel.hidden) readingTop = scroll.scrollTop;
+    ordinary.hidden = open;
+    project.hidden = !open;
+    panel.hidden = !open && (!getPrefs().agentOpen || overlay.matches);
+    panel.setAttribute('aria-label', open ? 'Project note' : 'Agent chat');
+    layout();
+    if (!open && !panel.hidden) {
+      if (!followEnd) scroll.scrollTop = readingTop;
+      alignTranscript();
+    }
+  }, savedNote);
   const slots = new Map<HTMLElement, string>();
   function fill(el: HTMLElement, html: string) {
     if (slots.get(el) === html) return false;
@@ -173,8 +190,8 @@ export function createChatPanel(getPrefs: () => Prefs, save: () => void, reloadP
     document.querySelector('main')!.inert = modal;
     byId('side').inert = modal;
     toggle.setAttribute('aria-expanded', String(visible));
-    toggle.setAttribute('aria-label', visible ? 'Close agent chat' : 'Open agent chat');
-    toggle.title = visible ? 'Close agent chat' : 'Open agent chat';
+    toggle.title = notes.active ? 'Return to Agent' : visible ? 'Close agent chat' : 'Open agent chat';
+    toggle.setAttribute('aria-label', toggle.title);
   }
   function show(visible: boolean, focus = true, persist = true) {
     if (!visible && !panel.hidden && !chat.browsing) readingTop = scroll.scrollTop;
@@ -190,6 +207,7 @@ export function createChatPanel(getPrefs: () => Prefs, save: () => void, reloadP
     } else if (focus) toggle.focus({preventScroll:true});
   }
   function focusPanel() {
+    if (notes.active) { notes.focus(); return; }
     if (!byId('chat-foot').hidden) input.focus({preventScroll:true});
     else panel.querySelector<HTMLButtonElement>('[data-chat="history"]')?.focus();
   }
@@ -222,8 +240,11 @@ export function createChatPanel(getPrefs: () => Prefs, save: () => void, reloadP
     getPrefs().agentWidth = Math.min(availableWidth(), chatWidth(width));
     size(getPrefs().agentWidth);
   }
-  toggle.onclick = () => show(panel.hidden);
-  shade.onclick = () => show(false);
+  toggle.onclick = async () => {
+    if (!notes.active) show(panel.hidden);
+    else if (await notes.close(false)) show(true);
+  };
+  shade.onclick = () => { if (notes.active) void notes.close(); else show(false); };
   overlay.addEventListener('change', () => {
     layout();
     if (overlay.matches && !panel.hidden && !byId('workspace').inert) focusPanel();
@@ -294,7 +315,9 @@ export function createChatPanel(getPrefs: () => Prefs, save: () => void, reloadP
     else if (!e.shiftKey && e.target === nodes.at(-1)) { e.preventDefault(); nodes[0]?.focus(); }
   };
   return {
+    notes,
     load(scope: string, standalone = false, available = true) {
+      notes.reset();
       followEnd = true; readingTop = 0;
       chat.reset(scope, available, getPrefs().agentModels);
       toggle.disabled = !scope;
@@ -304,9 +327,9 @@ export function createChatPanel(getPrefs: () => Prefs, save: () => void, reloadP
     setAvailable(available: boolean) {
       if (available === chat.available) return;
       chat.reset(chat.scope, available, getPrefs().agentModels);
-      if (!panel.hidden) void chat.refreshAgents();
+      if (!panel.hidden && !notes.active) void chat.refreshAgents();
     },
-    focus() { if (!panel.hidden) void chat.refreshAgents(); },
+    focus() { if (!panel.hidden && !notes.active) void chat.refreshAgents(); },
     startSide(scope:string, row:Row) {
       const issue = chat.startSide(scope,row);
       if (!issue || chat.side || chat.pending) show(true);
@@ -315,9 +338,15 @@ export function createChatPanel(getPrefs: () => Prefs, save: () => void, reloadP
     invalidateContext() { chat.invalidateContext(); },
     escape(target: EventTarget | null) {
       if (panel.hidden || !(overlay.matches || target instanceof Node && panel.contains(target))) return false;
-      show(false);
+      if (notes.active) void notes.close(); else show(false);
       return true;
     },
-    focusSearch() { if (!panel.hidden && overlay.matches) show(false, false); }
+    async focusSearch() {
+      if (!panel.hidden && overlay.matches) {
+        if (notes.active) return notes.close(false);
+        show(false, false);
+      }
+      return true;
+    }
   };
 }

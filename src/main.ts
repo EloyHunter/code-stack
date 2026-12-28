@@ -1,5 +1,6 @@
 import './style.css';
 import './chat.css';
+import './project-note.css';
 import { createChatPanel } from './chat-panel';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -24,7 +25,15 @@ let browseSerial=0, quickSerial=0, loadSerial=0, browseTimer=0, quickTimer=0, to
 let returnSpot:{top:number;key:string;limit:number;histories:string[];mode:Mode}|null=null, launcherFocus:HTMLElement|null=null;
 let lastFocusCheck=0, quickRevision=0;
 let pendingMainIndex=-1, pendingQuickIndex=0;
-const chatPanel=createChatPanel(()=>prefs,()=>void persist(),()=>loadState(false));
+const chatPanel=createChatPanel(()=>prefs,()=>void persist(),()=>loadState(false),(target,filled)=>{
+  if(page.scope!==target.scope)return;
+  const noted=new Set(page.noted);
+  if(filled)noted.add(target.membership);else noted.delete(target.membership);
+  page.noted=[...noted];
+  for(const button of rows.querySelectorAll<HTMLElement>('.project-note-button')){
+    if(page.notes[button.dataset.key!]===target.membership)button.classList.toggle('saved',filled);
+  }
+});
 const isQuick=()=>!launcher.hidden;
 const showsMap=()=>isMap(rule,prefs.browseLayout);
 const showsThreads=()=>rule.mode==='browse' && prefs.browseLayout==='threads';
@@ -199,6 +208,7 @@ async function persist() {
   catch(err) { if(current===scope)notice('Couldn’t save preferences. '+errText(err)); }
 }
 function orgChanged() {
+  chatPanel.notes.view(null,page);
   chatPanel.invalidateContext();
   void persist();
   void browse();
@@ -216,9 +226,9 @@ function drawSidebar() { el('side').innerHTML=sidebar(prefs,rule,page,selected,b
 function selectedNode(container:HTMLElement, key:string) {
   return Array.from(container.querySelectorAll<HTMLButtonElement>('button[data-action="open"]')).find(n=>n.dataset.key===key);
 }
-function restoreFocus(target:{a?:string;k?:string}|undefined) {
+function restoreFocus(target:{a?:string;k?:string;origin?:string}|undefined) {
   if (!target?.a) return;
-  const next=Array.from(el('workspace').querySelectorAll<HTMLElement|SVGElement>('button[data-action],.map-node')).find(n=>n.dataset.action===target.a && n.dataset.key===target.k && (n instanceof SVGElement || !!n.offsetWidth));
+  const next=Array.from(el('workspace').querySelectorAll<HTMLElement|SVGElement>('button[data-action],.map-node')).find(n=>n.dataset.action===target.a && n.dataset.key===target.k && n.dataset.origin===target.origin && (n instanceof SVGElement || !!n.offsetWidth));
   next?.focus({preventScroll:true});
 }
 function emptyMain() {
@@ -237,7 +247,7 @@ function emptyMain() {
 }
 function draw() {
   const focused=document.activeElement;
-  const owner=focused instanceof HTMLButtonElement||focused instanceof SVGElement?{a:focused.dataset.action,k:focused.dataset.key}:undefined;
+  const owner=focused instanceof HTMLButtonElement||focused instanceof SVGElement?{a:focused.dataset.action,k:focused.dataset.key,origin:focused.dataset.origin}:undefined;
   appearance(); drawSidebar();
   const map=showsMap(), shown=activeRule();
   const flat=isFlat(rule,prefs.browseLayout), projectKeys=new Set(expandedKeys());
@@ -245,6 +255,7 @@ function draw() {
   const heading=prefs.views[selected]?.name || (rule.mode!=='browse'?modeNames[rule.mode]:
     rule.text.trim()?'Search results':map?'Map · '+rangeNames[prefs.mapRange]:flat?'All threads':'All projects');
   const pending=initialized && rule!==displayedRule && !error;
+  chatPanel.notes.view(initialized && !pending && !error && page.scope===scope && !cachePaused ? dashboardQuery(false) : null,page);
   const total=pending?0:flat||map?page.total:page.projects.length;
   el('heading').innerHTML='<span class="ell">'+esc(heading)+'</span><small>'+total.toLocaleString()+'</small>';
   el('cmd').hidden=!!rule.text; el('clearquery').hidden=!rule.text;
@@ -255,7 +266,7 @@ function draw() {
   if(showLayout)el('colTitle').innerHTML=layoutSwitch(prefs.browseLayout)+(map?rangeSwitch(prefs.mapRange):'');
   else el('colTitle').textContent=pending?'Searching…':flat?count(page.total,'thread'):'Project / thread';
   const listStyle=showsThreads()?'threads':'flat';
-  const body=pending||map?'':flat?page.results.map(t=>thread(t,listStyle,rule.text,active===t.key,0,flags)).join(''):
+  const body=pending||map?'':flat?page.results.map(t=>thread(t,listStyle,rule.text,active===t.key,0,flags,page)).join(''):
     page.projects.map(p=>project(p,projectKeys.has(p.key),active,histories.includes(p.key),flags)).join('');
   const more=flat?page.results.length<page.total:page.projects.length>=limit;
   const listClass=flat?(rule.provider==='all'?'flat':'flat single-app'):'tree';
@@ -340,10 +351,13 @@ async function loadState(refreshOnChange=true) {
     clearScope(); error=errText(err); first=false; draw(); if(isQuick())drawQuick();
   }
 }
-async function readDashboard(quick:boolean) {
+function dashboardQuery(quick:boolean) {
   const r=quick?{...defaultRule(),mode:'quick',text:jump.value}:{...rule,mode:dashboardMode(rule,prefs.browseLayout)};
-  return invoke<Page>('dashboard',{query:{...r,scope,org:prefs.org,expanded:quick?[]:prefs.expanded,all:quick?[]:histories,limit:quick?40:limit,
-    ...(!quick && showsMap()?{days:0,range:prefs.mapRange,limit:300}:{})}});
+  return {...r,scope,org:prefs.org,expanded:quick?[]:prefs.expanded,all:quick?[]:histories,limit:quick?40:limit,
+    ...(!quick && showsMap()?{days:0,range:prefs.mapRange,limit:300}:{})};
+}
+async function readDashboard(quick:boolean) {
+  return invoke<Page>('dashboard',{query:dashboardQuery(quick)});
 }
 async function browse(resetTop=false) {
   window.clearTimeout(browseTimer);
@@ -637,13 +651,24 @@ function handle(owner:HTMLElement) {
       draw(); void browse(true);
       break;
     case 'map-node':active=key;markActive(false);mapNode(key)?.focus();break;
+    case 'project-note':{
+      const membership=page.notes[key];
+      if(!initialized || !membership || isQuick() || page.scope!==scope || displayedRule!==rule)break;
+      tooltips.hide();
+      void chatPanel.notes.open({scope,key,membership},owner);
+      break;
+    }
     case 'map-chat':{
       if(!initialized || !showsMap() || isQuick() || page.scope!==scope || displayedRule!==rule)break;
       const row=page.results.find(r=>r.key===key);
       if(!row || row.archived)break;
       tooltips.hide();
-      const issue=chatPanel.startSide(scope,row);
-      if(issue)notice(issue);
+      const origin=scope;
+      void chatPanel.notes.close(false).then(closed=>{
+        if(!closed || origin!==scope || !showsMap() || displayedRule!==rule || getRow(key)!==row)return;
+        const issue=chatPanel.startSide(scope,row);
+        if(issue)notice(issue);
+      });
       break;
     }
     case 'map-locate':{
@@ -767,7 +792,11 @@ document.addEventListener('keydown',e=>{
     if(key==='Enter'&&e.target===jump){e.preventDefault();void openSelection(true);}
     return;
   }
-  if((e.metaKey||e.ctrlKey)&&key.toLowerCase()==='k'){e.preventDefault();chatPanel.focusSearch();query.focus();query.select();return;}
+  if((e.metaKey||e.ctrlKey)&&key.toLowerCase()==='k'){
+    e.preventDefault();
+    void chatPanel.focusSearch().then(ok=>{if(ok){query.focus();query.select();}});
+    return;
+  }
   if((e.metaKey||e.ctrlKey)&&key.toLowerCase()==='r'){e.preventDefault();void refresh(false);return;}
   if(key==='Escape'){
     if(chatPanel.escape(e.target)){e.preventDefault();return;}

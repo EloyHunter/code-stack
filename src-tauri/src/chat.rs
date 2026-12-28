@@ -1,5 +1,6 @@
 //! Ordinary Agent conversations use the scoped chat database. Side questions
 //! use transient provider forks and never join that history.
+pub(crate) mod project;
 mod runs;
 pub(crate) mod side;
 mod storage;
@@ -256,6 +257,7 @@ pub(crate) async fn chat_send(
 #[tauri::command]
 pub(crate) async fn chat_cancel(state: State<'_, Backend>, request: String) -> Result<(), String> {
     token(&request)?;
+    state.0.project_reviews.revoke(&request);
     let runs = state.0.chat_runs.clone();
     background(move || {
         runs.cancel(&request);

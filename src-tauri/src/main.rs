@@ -26,6 +26,8 @@ struct Local {
     prefs: PathBuf,
     chats: PathBuf,
     chat_runs: chat::Runs,
+    project_reviews: chat::project::Reviews,
+    note_close: Mutex<NoteClose>,
     map_reader: Mutex<providers::activity::Reader>,
     map_watches: Mutex<activity::Watches>,
     wake_map: mpsc::SyncSender<()>,
@@ -153,6 +155,8 @@ fn make_backend(folder: &Path, app: AppHandle) -> std::io::Result<Backend> {
         prefs: folder.join("preferences-v1.sqlite"),
         chats: folder.join("chats-v1.sqlite"),
         chat_runs: chat::Runs::default(),
+        project_reviews: chat::project::Reviews::default(),
+        note_close: Mutex::default(),
         map_reader: Mutex::default(),
         map_watches: Mutex::default(),
         wake_map,
@@ -337,7 +341,11 @@ async fn dashboard(state: State<'_, Backend>, query: Query) -> Result<Page, Stri
         {
             return Ok(store::changed_page(&current));
         }
-        let p = store::page(&c, &current, &query).map_err(db_error)?;
+        let mut p = store::page(&c, &current, &query).map_err(db_error)?;
+        if matches!(query.mode.as_str(), "map" | "search") {
+            let prefs = store::settings(&local.prefs).map_err(db_error)?;
+            p.noted = store::project_notes::saved(&prefs, &p.scope).map_err(db_error)?;
+        }
         let after = dashboard_scopes(&local);
         if current != after {
             return Ok(store::changed_page(&after));
@@ -439,6 +447,124 @@ async fn clear_cache(state: State<'_, Backend>) -> Result<(), String> {
     })
     .await
 }
+// Only the main editor can defer an actual native close. The webview can
+// acknowledge that request once, never initiate a close with this command.
+#[derive(Default)]
+struct NoteClose {
+    armed: bool,
+    ticket: u32,
+    pending_quit: Option<bool>,
+}
+impl NoteClose {
+    fn request(&mut self, quit: bool) -> Option<u32> {
+        if !self.armed {
+            return None;
+        }
+        if let Some(pending) = &mut self.pending_quit {
+            *pending |= quit;
+        } else {
+            self.ticket = self.ticket.wrapping_add(1);
+            self.pending_quit = Some(quit);
+        }
+        Some(self.ticket)
+    }
+    fn finish(&mut self, ticket: u32, saved: bool) -> Option<bool> {
+        if self.ticket != ticket {
+            return None;
+        }
+        let quit = self.pending_quit.take()?;
+        if !saved {
+            return None;
+        }
+        self.armed = false;
+        Some(quit)
+    }
+}
+fn defer_note_close(app: &AppHandle, quit: bool) -> bool {
+    let Some(state) = app.try_state::<Backend>() else {
+        return false;
+    };
+    let Ok(mut guard) = state.0.note_close.lock() else {
+        return false;
+    };
+    let Some(ticket) = guard.request(quit) else {
+        return false;
+    };
+    drop(guard);
+    if app.emit_to("main", "project-note-close", ticket).is_err() {
+        if let Ok(mut guard) = state.0.note_close.lock() {
+            guard.finish(ticket, false);
+        }
+    }
+    true
+}
+#[tauri::command]
+fn guard_project_note(
+    window: tauri::WebviewWindow,
+    state: State<'_, Backend>,
+    active: bool,
+) -> Result<(), ()> {
+    if window.label() != "main" || state.0.quick {
+        return Err(());
+    }
+    let mut guard = state.0.note_close.lock().map_err(|_| ())?;
+    guard.armed = active;
+    if !active {
+        guard.pending_quit = None;
+    }
+    Ok(())
+}
+#[tauri::command]
+async fn finish_note_close(
+    window: tauri::WebviewWindow,
+    state: State<'_, Backend>,
+    ticket: u32,
+    saved: bool,
+) -> Result<bool, ()> {
+    if window.label() != "main" {
+        return Err(());
+    }
+    let action = state
+        .0
+        .note_close
+        .lock()
+        .map_err(|_| ())?
+        .finish(ticket, saved);
+    match action {
+        None => return Ok(false),
+        Some(true) => window.app_handle().exit(0),
+        Some(false) => {
+            if window.destroy().is_err() {
+                state.0.note_close.lock().map_err(|_| ())?.armed = true;
+                return Err(());
+            }
+        }
+    }
+    Ok(true)
+}
+
+#[cfg(test)]
+#[test]
+fn note_close_requires_a_current_request_and_successful_flush() {
+    let mut guard = NoteClose::default();
+    assert_eq!(guard.request(true), None);
+    guard.armed = true;
+    assert_eq!(guard.finish(0, true), None);
+    let ticket = guard.request(false).unwrap();
+    assert_eq!(guard.finish(ticket, false), None);
+    assert!(guard.armed);
+    let retry = guard.request(false).unwrap();
+    assert_ne!(ticket, retry);
+    assert_eq!(guard.request(true), Some(retry));
+    assert_eq!(guard.finish(ticket, true), None);
+    assert_eq!(guard.finish(retry, true), Some(true));
+    assert_eq!(guard.finish(retry, true), None);
+    assert_eq!(guard.request(true), None);
+    guard.armed = true;
+    let close = guard.request(false).unwrap();
+    assert_eq!(guard.finish(close, true), Some(false));
+}
+
 #[tauri::command]
 fn close_launcher(app: AppHandle, state: State<'_, Backend>) {
     if state.0.quick {
@@ -458,6 +584,11 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" && defer_note_close(window.app_handle(), false) {
+                    api.prevent_close();
+                }
+            }
             if matches!(event, tauri::WindowEvent::Destroyed) && window.label() == "main" {
                 if let Some(state) = window.try_state::<Backend>() {
                     state.0.chat_runs.shutdown();
@@ -479,6 +610,12 @@ fn main() {
             load_state,
             save_state,
             set_thread_flag,
+            store::project_notes::project_note,
+            chat::project::project_preview,
+            chat::project::project_review,
+            chat::project::project_send,
+            guard_project_note,
+            finish_note_close,
             dashboard,
             refresh,
             clear_cache,
@@ -497,6 +634,12 @@ fn main() {
         .build(tauri::generate_context!())
         .map(|app| {
             app.run(|handle, event| {
+                if let tauri::RunEvent::ExitRequested { api, .. } = &event {
+                    if defer_note_close(handle, true) {
+                        api.prevent_exit();
+                        return;
+                    }
+                }
                 if matches!(
                     event,
                     tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit

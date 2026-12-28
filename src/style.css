@@ -388,7 +388,6 @@ body.compact .thread.flat .words{padding:3px 0}
 .map-canvas{width:100%;height:auto}
 .map-lines line{stroke:var(--faint);stroke-width:1.5}
 .map-lines line.on{stroke:var(--primary);stroke-width:2.5}
-.map-labels text{fill:var(--mid);font-size:12px;font-weight:550}
 .map-node{cursor:pointer;outline:none}
 .map-ring{fill:transparent;stroke:transparent;stroke-width:2.5}
 .map-dot{stroke:var(--faint);stroke-width:1}

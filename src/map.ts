@@ -2,7 +2,7 @@ import { escapeHtml as esc, relativeAge } from './helpers.mjs';
 import { flagPath, ic, projectColors, symbol } from './icons';
 import { providerName } from './model';
 import type { MapLink, MapSchedule, Page, Row } from './model';
-import { action, count, flagButton } from './render';
+import { action, count, flagButton, noteButton } from './render';
 import { activityLabel, marks, watchButton } from './map-activity';
 import type { ActivityView } from './map-activity';
 
@@ -190,10 +190,6 @@ export function connections(page: Page, key: string, {nodes, links} = mapModel(p
 const titleOf = (row: Row) => row.title || 'Untitled thread';
 const projectOf = (row: Row) => row.project || 'Unfiled';
 const px = (value: number) => String(Math.round(value * 10) / 10);
-function shorten(text: string, width: number) {
-  const letters = Array.from(text), limit = Math.max(4, Math.floor(width / 7.2));
-  return letters.length > limit ? letters.slice(0, limit - 1).join('') + '…' : text;
-}
 function sidebarLabel(node: MapNode) {
   const n = node.sidebarChildren?.length ?? 0;
   if (n) return (n > 1 ? 'Orchestrator · ' : '') + count(n,'sidebar chat');
@@ -218,8 +214,13 @@ export function mapView(page: Page, width: number, options: ActivityView = {}) {
     const a = at.get(parent), b = at.get(child);
     return a && b ? '<line data-parent="' + esc(parent) + '" data-child="' + esc(child) + '" x1="' + px(a.x) + '" y1="' + px(a.y) + '" x2="' + px(b.x) + '" y2="' + px(b.y) + '"/>' : '';
   }).join('');
-  const labels = layout.clusters.map(c => '<text x="' + px(c.x + c.width / 2) + '" y="' + px(c.y + 17) + '" text-anchor="middle">' +
-    esc(shorten(names.get(c.group) ?? '', c.width)) + '</text>').join('');
+  // HTML siblings keep keyboard stops and focus rings independent of the SVG.
+  const labels = layout.clusters.map(c => {
+    const name = names.get(c.group) ?? '';
+    return '<div class="map-project" style="left:' + 100*c.x/layout.width + '%;top:' + 100*c.y/layout.height +
+      '%;width:' + 100*c.width/layout.width + '%"><span class="ell" title="' + esc(name) + '">' +
+      esc(name) + '</span>' + noteButton(c.group,name,'map',page) + '</div>';
+  }).join('');
   const circles = layout.circles.map((c, index) => {
     const node = nodes.get(c.key)!, {row, schedule} = node, small = !!node.parent, old = faded.has(c.key), position = ' cx="' + px(c.x) + '" cy="' + px(c.y) + '"';
     const sidebarCount = node.sidebarChildren?.length ?? 0;
@@ -259,9 +260,9 @@ export function mapView(page: Page, width: number, options: ActivityView = {}) {
   return '<div class="map' + (beside ? ' beside' : '') + '"><ul class="map-legend" aria-label="Map legend">' + legend +
     '<li><i class="working"></i>Working</li><li><b class="finished">✓</b>Finished in last 10 min</li><li><i class="unread"></i>Unread</li></ul>' +
     (notice ? '<p class="map-notice">' + esc(notice) + '</p>' : '') +
-    '<div class="map-body"><svg class="map-canvas" role="group" aria-label="' + esc(summary) + '" viewBox="0 0 ' + px(layout.width) + ' ' + px(layout.height) +
+    '<div class="map-body"><div class="map-scene"><svg class="map-canvas" role="group" aria-label="' + esc(summary) + '" viewBox="0 0 ' + px(layout.width) + ' ' + px(layout.height) +
     '" style="max-width:' + px(layout.width) + 'px;aspect-ratio:' + px(layout.width) + '/' + px(layout.height) + '">' +
-    '<g class="map-lines" aria-hidden="true">' + lines + '</g><g class="map-labels" aria-hidden="true">' + labels + '</g>' + circles + '</svg>' +
+    '<g class="map-lines" aria-hidden="true">' + lines + '</g>' + circles + '</svg>' + labels + '</div>' +
     '<section class="map-details" aria-label="Selected conversation"></section></div></div>' +
     '<div id="map-tip" role="tooltip" hidden></div>';
 }

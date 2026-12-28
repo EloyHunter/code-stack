@@ -1,0 +1,83 @@
+/* Render cluster labels as native controls on the same coordinate plane. */
+.map-scene { position:relative; min-width:0 }
+.map-project { position:absolute; height:24px; padding:0 3px; display:flex; align-items:center; justify-content:center; color:var(--mid); font-size:12px; font-weight:550 }
+.project-note-button { width:24px; height:24px; flex:none; color:var(--quiet) }
+.project-note-button svg { width:15px; height:15px }
+.project-note-button.saved,.project-note-button:hover { color:var(--primary) }
+.project-note-button.saved path:first-child { fill:currentColor }
+.project-note-button.saved path:last-child { stroke:var(--paper) }
+.project-note-button:disabled { opacity:.35; color:var(--quiet); cursor:default; background:none }
+
+/* The real button is a sibling. Reserve its space at the start of the
+   project label on both the single-line and the stacked Threads layouts. */
+.flat .row-shell { --gap:12px; --end:10px; --flag-space:0px; --status:88px; --source:calc(14px + var(--gap)); --project:clamp(110px,24cqi,214px) }
+.flat.single-app .row-shell { --source:0px }
+.flat .row-shell:has(.row-flag) { --flag-space:24px }
+.row-shell .project-note-button { position:absolute; left:calc(18px + var(--gap) + var(--flag-space)); top:calc(50% + 11px); transform:translateY(-50%) }
+.row-shell:has(.project-note-button) .context { padding-left:26px; min-width:0 }
+@container (max-width:660px) {
+  .flat .row-shell { --status:14px }
+}
+@media(hover:none),(max-width:640px) {
+  .flat .row-shell { --gap:8px; --end:35px }
+}
+@container (min-width:440px) {
+  .row-shell:has(.project-note-button) .thread.flat .words:not(.match) .context { flex-basis:var(--project) }
+  .row-shell:has(.words:not(.match)) .project-note-button {
+    left:auto; top:50%; right:calc(var(--end) + 34px + var(--source) + var(--status) + 2 * var(--gap) + var(--project) - 24px);
+  }
+}
+
+#ordinary-agent { display:contents }
+#project-panel { display:flex; flex-direction:column; min-height:0; flex:1; overflow:auto }
+#project-panel .chat-heading-icon { flex:none }
+#project-panel .chat-header { height:64px }
+.project-editor { padding:0 20px 18px; font-size:13px; color:var(--mid) }
+.project-editor label { font-weight:600 }
+#note-status { font-size:12px; color:var(--quiet) }
+#note-text {
+  display:block; width:100%; min-height:78px; max-height:55dvh; resize:vertical; margin-top:8px;
+  padding:11px 12px; font:14px/1.5 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;
+  border:1px solid var(--frame); border-radius:10px; background:var(--paper); color:var(--ink);
+}
+#note-text::placeholder { color:var(--quiet) }
+#note-options { overflow-wrap:anywhere }
+#note-drafts { margin-top:12px; overflow-wrap:anywhere }
+#note-drafts summary { cursor:pointer; color:var(--primary) }
+#note-drafts p,#note-drafts div { margin-top:8px }
+#note-drafts pre { white-space:pre-wrap; user-select:text; margin:4px 0; font:inherit; max-height:120px; overflow:auto }
+#note-options p { margin:10px 0 4px }
+#note-options button { margin:8px 6px 0 0; white-space:normal; height:auto; min-height:28px; font-size:12px }
+#note-options pre { white-space:pre-wrap; max-height:130px; overflow:auto; padding:9px; margin:10px 0 0; background:var(--side); border:1px solid var(--line); border-radius:8px; font:inherit }
+
+#project-panel:has(#project-discussion:not(:empty)) .project-editor { flex:none; max-height:42dvh; overflow:auto }
+#project-discussion:empty { display:none }
+#project-discussion { flex:1; min-height:0; padding:14px 20px 18px; border-top:1px solid var(--line); overflow:auto; font-size:12.5px; color:var(--mid); overflow-wrap:anywhere }
+#project-discussion .flex { gap:8px; justify-content:space-between }
+#project-discussion h3 { margin:0; font-size:14px; font-weight:610; color:var(--ink) }
+#project-discussion summary { color:var(--primary); cursor:pointer; padding:5px 0; font-weight:540 }
+#project-discussion select,#project-discussion textarea { font:inherit; min-width:0; color:var(--ink); background:var(--paper); border:1px solid var(--frame); border-radius:8px; padding:5px }
+#project-discussion textarea { display:block; width:100%; padding:10px; resize:vertical; font-size:13.5px; line-height:1.45; margin:9px 0 }
+#project-discussion select:focus-visible,#project-discussion summary:focus-visible { outline:2px solid var(--primary); outline-offset:1px }
+#project-agent { flex:none; max-width:50% }
+#project-match { display:block; width:100%; margin:5px 0 }
+#project-discussion p,#project-issue { margin:6px 0 }
+#project-discussion pre { margin:6px 0; padding:9px; border-radius:7px; white-space:pre-wrap; overflow:auto; max-height:28dvh; font:12px/1.48 ui-monospace,monospace; background:var(--side); user-select:text }
+#project-history { overflow:auto; max-height:36dvh; color:var(--ink); user-select:text; white-space:pre-wrap; font-size:14px; line-height:1.5 }
+#project-history p { margin:10px 0 }
+.project-question-text { margin-left:16px!important; padding:9px 12px; border-radius:12px 12px 3px; background:var(--tint2) }
+#project-discussion .text { margin-right:8px; font-size:12px }
+#project-discussion .ctl { font-size:12px; height:auto; min-height:28px }
+#project-change { margin:12px 0 6px; padding:8px 12px 12px; background:var(--side); border:1px solid var(--line); border-radius:10px }
+#project-change summary { font-size:13px; font-weight:600 }
+#project-change span { display:block; margin-top:6px; font-size:11.5px; font-weight:550 }
+#project-change pre { margin:3px 0 10px; background:var(--paper); color:var(--ink); font:13px/1.5 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif; white-space:break-spaces; unicode-bidi:plaintext }
+#project-change pre:empty { display:none }
+#project-change button { margin:4px 10px 0 0 }
+#project-change .ctl { color:var(--primary); background:var(--paper) }
+#project-history small { font-size:11.5px; color:var(--mid) }
+#project-issue { color:var(--flag) }
+#project-review label { display:flex; align-items:center; gap:6px; font-weight:550; margin:8px 0 }
+#project-confirm { width:auto; accent-color:var(--primary) }
+#project-cost { flex:1; font-size:11.5px; color:var(--quiet) }
+#project-send { padding:0 12px; height:33px }

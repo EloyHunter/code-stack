@@ -16,7 +16,7 @@ fn statuses(c: &Connection, scopes: &Scopes) -> DbResult<Vec<Status>> {
 }
 
 // Ranges count local calendar days, unlike the rolling `days` filter.
-fn range_bounds(c: &Connection, range: &str, now: i64) -> DbResult<(String, String)> {
+pub(super) fn range_bounds(c: &Connection, range: &str, now: i64) -> DbResult<(String, String)> {
     let (first, last) = match range {
         "today" => (0, 0),
         "yesterday" => (1, 1),
@@ -37,9 +37,24 @@ pub fn page(c: &Connection, scopes: &Scopes, q: &Query) -> DbResult<Page> {
 
 pub(super) fn page_at(c: &Connection, scopes: &Scopes, q: &Query, now: i64) -> DbResult<Page> {
     let tx = c.unchecked_transaction()?;
-    let items = inventory(&tx, scopes)?;
+    let page = query_in(&tx, scopes, q, now, false)?;
+    tx.commit()?;
+    Ok(page)
+}
+
+// The project preview uses the same filters and graph, without a display
+// page, collapsed groups or a per-schedule list cap. Its caller owns the
+// transaction so that the note, membership and matches share a snapshot.
+pub(super) fn query_in(
+    tx: &Connection,
+    scopes: &Scopes,
+    q: &Query,
+    now: i64,
+    complete: bool,
+) -> DbResult<Page> {
+    let items = inventory(tx, scopes)?;
     let group = grouping(&items, &q.org, q.by_app);
-    let sources = statuses(&tx, scopes)?;
+    let sources = statuses(tx, scopes)?;
     let by_key: HashMap<_, _> = items.iter().map(|p| (&p.k, p)).collect();
     let choices = items
         .iter()
@@ -170,9 +185,14 @@ pub(super) fn page_at(c: &Connection, scopes: &Scopes, q: &Query, now: i64) -> D
             ])?;
         }
     }
-    let limit = q.limit.clamp(1, 10000);
-    let tree =
-        q.text.trim().is_empty() && matches!(q.mode.as_str(), "browse" | "hidden" | "pinned");
+    let limit = if complete {
+        i64::MAX as usize
+    } else {
+        q.limit.clamp(1, 10000)
+    };
+    let tree = !complete
+        && q.text.trim().is_empty()
+        && matches!(q.mode.as_str(), "browse" | "hidden" | "pinned");
     let needle = q.text.trim().to_lowercase();
     let tokens: Vec<_> = needle.split_whitespace().collect();
     // Only constant SQL fragments are assembled. FTS syntax and LIKE wildcards
@@ -372,7 +392,7 @@ pub(super) fn page_at(c: &Connection, scopes: &Scopes, q: &Query, now: i64) -> D
             schedules.insert(schedule.key.clone(), schedule);
         }
 
-        let (first, last) = range_bounds(&tx, &q.range, now)?;
+        let (first, last) = range_bounds(tx, &q.range, now)?;
         let args: Vec<Value> = vec![first.into(), last.into()];
         let active = "EXISTS(SELECT 1 FROM activity d WHERE d.k=t.k AND d.day BETWEEN ?1 AND ?2)";
         total = tx.query_row(
@@ -401,7 +421,7 @@ pub(super) fn page_at(c: &Connection, scopes: &Scopes, q: &Query, now: i64) -> D
             if let Some(schedule) = schedules.get_mut(&k) {
                 schedule.count += 1;
                 schedule_of.insert(row.key.clone(), k);
-                if schedule.count <= LISTED_RUNS {
+                if complete || schedule.count <= LISTED_RUNS {
                     results.push(row);
                 }
             }
@@ -516,8 +536,9 @@ pub(super) fn page_at(c: &Connection, scopes: &Scopes, q: &Query, now: i64) -> D
             .query_map(params_from_iter(args.iter()), &read)?
             .collect::<DbResult<_>>()?;
     }
-    tx.commit()?;
     Ok(Page {
+        notes: project_notes::targets(&items, &q.org, q.by_app),
+        noted: HashSet::new(),
         projects,
         results,
         total,

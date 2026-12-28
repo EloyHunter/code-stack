@@ -1,5 +1,6 @@
 export const flagPath = '<path d="M5 21V4c5-4 9 4 15 0v10c-6 4-10-4-15 0"/>';
 const paths: Record<string,string> = {
+ note:'<path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v8l-6 6H6a2 2 0 0 1-2-2z"/><path d="M20 14h-4a2 2 0 0 0-2 2v4M8 9h8m-8 4h3"/>',
  flag:flagPath,
  agent:'<path d="M20 12a7 7 0 0 1-7 7H9l-5 3v-6a7 7 0 0 1-1-4V9a6 6 0 0 1 6-6h5"/><path d="m18 2 1.3 3.7L23 7l-3.7 1.3L18 12l-1.3-3.7L13 7l3.7-1.3z"/>',
  closepanel:'<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16m-8-11 3 3-3 3"/>',

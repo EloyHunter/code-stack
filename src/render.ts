@@ -77,7 +77,15 @@ export function flagButton(row: Row, comment: string | undefined, style: 'row' |
     action('edit-flag',row.key) + ' aria-label="' + esc(label) + '" aria-haspopup="dialog"' +
     (flagged ? ' data-flag-comment="' + esc(comment) + '"' : ' title="Add flag"') + '>' + ic('flag') + '</button>';
 }
-export function thread(t: Row, style: 'quick'|'flat'|'threads'|'nested', query: string, active: boolean, index = 0, flags: ThreadFlags = {}) {
+export function noteButton(key: string, name: string, origin: string, page?: Page) {
+  const token = page?.notes?.[key], enabled = !!key && (!page?.notes || !!token);
+  const saved = token && page?.noted.includes(token);
+  return '<button type="button" class="project-note-button' + (saved ? ' saved' : '') + '"' +
+    action('project-note', key) + ' data-origin="' + esc(origin) + '" data-project="' + esc(name) + '"' +
+    attr(enabled ? 'Open project note for ' + name : 'Project note unavailable without a project') +
+    (enabled ? '' : ' disabled') + ' aria-controls="agent-panel">' + ic('note') + '</button>';
+}
+export function thread(t: Row, style: 'quick'|'flat'|'threads'|'nested', query: string, active: boolean, index = 0, flags: ThreadFlags = {}, page?: Page) {
   const quick = style==='quick', flat = style==='flat' || style==='threads';
   const detail = quick || (flat && !!query.trim());
   const label = t.title || 'Untitled thread', name = providerName(t.provider);
@@ -96,7 +104,8 @@ export function thread(t: Row, style: 'quick'|'flat'|'threads'|'nested', query: 
   const option = quick?' role="option" id="quick-row-'+index+'" tabindex="-1" aria-selected="'+active+'"':'';
   const classes = quick?'qrow':flat?'thread flat':'thread grid nested';
   const btn = '<button class="'+classes+(active?' active':'')+'"'+option+action('open',t.key)+attr(tip)+'>'+content+'</button>';
-  return quick?btn:'<div class="row-shell">'+btn+flagButton(t,flags[t.key],'row')+'<button class="square row-action"'+action('thread-options',t.key)+attr('Options for '+label)+'>···</button></div>';
+  const note = style==='threads' ? noteButton(t.projectKey, t.project, t.key, page) : '';
+  return quick?btn:'<div class="row-shell">'+btn+flagButton(t,flags[t.key],'row')+note+'<button class="square row-action"'+action('thread-options',t.key)+attr('Options for '+label)+'>···</button></div>';
 }
 export function project(p: Project, open: boolean, active: string, all: boolean, flags: ThreadFlags = {}) {
   const path = p.path ? '<span class="project-path ell" title="'+esc(p.path)+'">'+esc(p.path.split(/[\\/]/).filter(Boolean).slice(-2).join('/'))+'</span>' : '';

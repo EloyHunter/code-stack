@@ -42,10 +42,11 @@ export interface MapSchedule { key: string; name: string; parent: string; count:
 /** Rows are in Page.results. Faded ones have no activity in the range. */
 export interface MapData { links: MapLink[]; schedules: MapSchedule[]; faded: string[]; omittedConnected: number }
 export interface Page {
+  notes: Record<string, string>; noted: string[];
   projects: Project[]; results: Row[]; total: number; choices: {key: string; name: string}[];
   sections: string[]; sources: Source[]; scope: string; map: MapData | null;
 }
-export const emptyPage = (): Page => ({projects: [], results: [], total: 0, choices: [], sections: [], sources: [], scope: '', map: null});
+export const emptyPage = (): Page => ({projects: [], results: [], total: 0, choices: [], sections: [], sources: [], scope: '', map: null, notes: {}, noted: []});
 export const defaultRule = (): Rule => ({
   mode: 'browse', provider: 'all', text: '', days: 0, project: '', section: '', tag: '', sort: 'relevance', byApp: false
 });

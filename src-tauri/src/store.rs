@@ -8,6 +8,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub type Scopes = [Option<String>; 2];
 pub type DbResult<T> = rusqlite::Result<T>;
+#[path = "project_context.rs"]
+pub(crate) mod project_context;
+#[path = "project_notes.rs"]
+pub(crate) mod project_notes;
 #[path = "query.rs"]
 mod query;
 pub use query::page;
@@ -116,7 +120,17 @@ pub fn settings(path: &Path) -> DbResult<Connection> {
         "CREATE TABLE IF NOT EXISTS prefs(scope TEXT PRIMARY KEY, data TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS thread_flags(
             scope TEXT NOT NULL, k TEXT NOT NULL, comment TEXT NOT NULL,
-            PRIMARY KEY(scope,k)) WITHOUT ROWID;",
+            PRIMARY KEY(scope,k)) WITHOUT ROWID;
+         CREATE TABLE IF NOT EXISTS project_notes(
+            scope TEXT NOT NULL, id TEXT NOT NULL, membership TEXT NOT NULL,
+            text TEXT NOT NULL, revision INTEGER NOT NULL, updated INTEGER NOT NULL,
+            PRIMARY KEY(scope,id)) WITHOUT ROWID;
+         CREATE TABLE IF NOT EXISTS project_note_members(
+            scope TEXT NOT NULL, member TEXT NOT NULL, note TEXT NOT NULL, active INTEGER NOT NULL,
+            PRIMARY KEY(scope,member,note),
+            FOREIGN KEY(scope,note) REFERENCES project_notes(scope,id)) WITHOUT ROWID;
+         CREATE UNIQUE INDEX IF NOT EXISTS active_note ON project_note_members(scope,member) WHERE active=1;
+         CREATE INDEX IF NOT EXISTS note_owners ON project_note_members(scope,note,active);",
     )?;
     Ok(c)
 }
@@ -413,7 +427,7 @@ pub fn resolve_activity(
         |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Default, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Org {
     pins: HashSet<String>,
@@ -428,7 +442,7 @@ pub struct Org {
 #[serde(rename_all = "camelCase")]
 pub struct Query {
     text: String,
-    mode: String,
+    pub(crate) mode: String,
     provider: String,
     days: i64,
     project: String,
@@ -534,6 +548,8 @@ pub struct Page {
     sources: Vec<Status>,
     map: Option<MapData>,
     pub scope: String,
+    notes: HashMap<String, String>,
+    pub noted: HashSet<String>,
 }
 pub fn changed_page(scopes: &Scopes) -> Page {
     Page {
@@ -545,10 +561,13 @@ pub fn changed_page(scopes: &Scopes) -> Page {
         sources: vec![],
         map: None,
         scope: scope_key(scopes),
+        notes: HashMap::new(),
+        noted: HashSet::new(),
     }
 }
 struct ProjectInfo {
     k: String,
+    unfiled: bool,
     provider: String,
     name: String,
     path: String,
@@ -557,7 +576,7 @@ struct ProjectInfo {
     roots: Vec<String>,
 }
 fn inventory(c: &Connection, scopes: &Scopes) -> DbResult<Vec<ProjectInfo>> {
-    let mut stmt=c.prepare("SELECT k,provider,name,path,section,pinned,roots FROM projects WHERE (provider='codex' AND scope=?1)
+    let mut stmt=c.prepare("SELECT k,provider,name,path,section,pinned,roots,unfiled FROM projects WHERE (provider='codex' AND scope=?1)
         OR (provider='claude' AND scope=?2) ORDER BY provider DESC,name COLLATE NOCASE,k")?;
     let rows = stmt.query_map(params![scopes[0], scopes[1]], |r| {
         Ok(ProjectInfo {
@@ -568,6 +587,7 @@ fn inventory(c: &Connection, scopes: &Scopes) -> DbResult<Vec<ProjectInfo>> {
             section: r.get(4)?,
             pinned: r.get(5)?,
             roots: serde_json::from_str(&r.get::<_, String>(6)?).unwrap_or_default(),
+            unfiled: r.get(7)?,
         })
     })?;
     rows.collect()

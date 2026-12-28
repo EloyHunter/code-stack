@@ -2,7 +2,7 @@ use super::*;
 use crate::providers::{Link, Project, Schedule, Snapshot, Thread};
 use serde_json::json;
 
-fn fixture(provider: &str, root: &str, name: &str) -> Snapshot {
+pub(super) fn fixture(provider: &str, root: &str, name: &str) -> Snapshot {
     let p = Project {
         id: "p".into(),
         name: name.into(),
@@ -42,7 +42,7 @@ fn fixture(provider: &str, root: &str, name: &str) -> Snapshot {
         note: format!("Synthetic {provider} data"),
     }
 }
-fn query() -> Query {
+pub(super) fn query() -> Query {
     serde_json::from_value(json!({"text":"","mode":"browse","provider":"all","days":0,"project":"","section":"","tag":"","sort":"relevance","expanded":["*"],"all":[],"limit":80,"byApp":false,"org":{} })).unwrap()
 }
 fn scopes() -> Scopes {
